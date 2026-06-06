@@ -75,9 +75,13 @@ var (
 	flagPass  = flag.String("pass", env("BUZZ_ADMIN_PASS", ""), "后台密码（token 为空时用于登录）")
 	flagFile  = flag.String("f", "merchants.json", "输入数据 JSON 文件路径")
 	flagOut   = flag.String("out", "merchants.result.json", "结果输出 JSON 文件路径")
+	flagDedup = flag.Bool("dedup", true, "建之前按 名称(+poi) 查重，命中则跳过（避免重复商户）")
 )
 
 const apiPrefix = "/internal"
+
+// httpTimeout 给所有请求加超时，避免后端无响应时整批卡死
+const httpTimeout = 60 * time.Second
 
 // ============================================================
 // 输入 / 输出数据结构
@@ -91,23 +95,39 @@ type MerchantInput struct {
 	Description  string  `json:"description"`    // 简介
 	Longitude    float64 `json:"longitude"`      // 经度（必填）
 	Latitude     float64 `json:"latitude"`       // 纬度（必填）
-	Address      string  `json:"address"`        // 地址
+	Address      string  `json:"address"`        // 地址（DB 上限 128 字符）
 	AddressPoiID string  `json:"address_poi_id"` // 外部地图 POI id，需数据方提供；想让气泡关联本商户，须与气泡用同一值（见文件头“导入须知”第2条）
-	Status       int     `json:"status"`         // 0待审 1正常 2正常 -1禁用；导入一般填 1
+	Status       *int    `json:"status"`         // 0待审 1正常 2正常 -1禁用；【留空默认 1】，否则商户在 C 端地图/附近不可见
 	Score        float64 `json:"score"`          // 评分
-	IsVerified   int     `json:"is_verified"`    // 是否认证 0/1
+	IsVerified   *int    `json:"is_verified"`    // 是否认证 0/1；【留空默认 1】，否则商户在 C 端地图/附近不可见
 
 	LogoImage      string   `json:"logo_image"`       // 商户 logo 图片：http(s) 链接或本地路径，可空
 	Images         []string `json:"images"`           // 商户相册：http(s) 链接或本地路径，按顺序
 	OperatorUserID string   `json:"operator_user_id"` // 负责人用户 id（可选）
 	AdminIDs       []string `json:"admin_ids"`        // 管理员用户 id 列表（可选）
+	Extra          string   `json:"extra"`            // 可选：JSON 字符串，可塞 source_id 做溯源/查重（商户是唯一带 extra 的实体）
+}
+
+// intOr 取指针值，nil 时用默认值
+func intOr(p *int, def int) int {
+	if p == nil {
+		return def
+	}
+	return *p
 }
 
 // merchantResult 单条导入结果
 type merchantResult struct {
 	Name       string `json:"name"`
 	MerchantID string `json:"merchant_id,omitempty"`
+	Skipped    bool   `json:"skipped,omitempty"` // 已存在被跳过
 	Error      string `json:"error,omitempty"`
+}
+
+// appendErr 打印错误并把结果记入列表
+func appendErr(results []merchantResult, res merchantResult) []merchantResult {
+	fmt.Println("  ✗", res.Error)
+	return append(results, res)
 }
 
 // mediaItem 创建接口需要的媒体结构（与后端 MediaItemDTO 对齐）
@@ -121,7 +141,7 @@ type mediaItem struct {
 
 func main() {
 	flag.Parse()
-	c := &client{base: strings.TrimRight(*flagBase, "/"), token: *flagToken}
+	c := &client{base: strings.TrimRight(*flagBase, "/"), token: *flagToken, hc: http.Client{Timeout: httpTimeout}}
 
 	// 1) 准备 token：没有就登录换取
 	if c.token == "" {
@@ -152,6 +172,55 @@ func main() {
 	for i, in := range inputs {
 		fmt.Printf("\n[%d/%d] %s\n", i+1, len(inputs), in.Name)
 		res := merchantResult{Name: in.Name}
+
+		// 3.0 入参校验（先于上传，避免白传图后才被后端 400）
+		// name 是按名称查重的主键，必须非空且 ≤64；后端对 type/lng/lat 是 binding:"required"
+		// （对 int/float 而言 0 等于“缺失”→ 直接 400），所以这里也要求非零。
+		if strings.TrimSpace(in.Name) == "" {
+			res.Error = "缺少 name（商户名，按名称查重用，必填）"
+			results = appendErr(results, res)
+			continue
+		}
+		if len([]rune(in.Name)) > 64 {
+			res.Error = fmt.Sprintf("name 超过 DB 上限 64 字符（当前 %d）", len([]rune(in.Name)))
+			results = appendErr(results, res)
+			continue
+		}
+		if in.Type <= 0 {
+			res.Error = "type 必填且必须是正整数商户类型 id（用 query merchant-types 查；0 会被后端 400）"
+			results = appendErr(results, res)
+			continue
+		}
+		if in.Longitude == 0 || in.Latitude == 0 {
+			res.Error = "longitude/latitude 必填且必须非零（真实 GCJ-02 经纬度；0 会被后端 400）"
+			results = appendErr(results, res)
+			continue
+		}
+		if len([]rune(in.Address)) > 128 {
+			res.Error = fmt.Sprintf("address 超过 DB 上限 128 字符（当前 %d）", len([]rune(in.Address)))
+			results = appendErr(results, res)
+			continue
+		}
+		if in.Extra != "" && !json.Valid([]byte(in.Extra)) {
+			res.Error = "extra 必须是合法 JSON 字符串（否则会被后端静默丢弃）"
+			results = appendErr(results, res)
+			continue
+		}
+
+		// 3.0.1 查重（按名称，poi 非空时再校验 poi 一致）
+		if *flagDedup {
+			if mid, err := c.findMerchant(in.Name, in.AddressPoiID); err != nil {
+				res.Error = fmt.Sprintf("查重失败: %v", err)
+				results = appendErr(results, res)
+				continue
+			} else if mid != "" {
+				res.MerchantID = mid
+				res.Skipped = true
+				results = append(results, res)
+				fmt.Printf("  ↷ 已存在，跳过 merchant_id=%s\n", mid)
+				continue
+			}
+		}
 
 		// 3.1 上传 logo（如果有）
 		logoURL := "-" // 后端默认 "-"
@@ -187,6 +256,8 @@ func main() {
 		}
 
 		// 3.3 创建商户
+		// status / is_verified 留空默认 1：否则商户在 C 端地图/附近不可见
+		// （后端 nearby 查询要求 status=1 AND is_verified=1）
 		payload := map[string]any{
 			"name":           in.Name,
 			"name_new":       in.NameNew,
@@ -197,9 +268,9 @@ func main() {
 			"latitude":       in.Latitude,
 			"address":        in.Address,
 			"address_poi_id": in.AddressPoiID,
-			"status":         in.Status,
+			"status":         intOr(in.Status, 1),
 			"score":          in.Score,
-			"is_verified":    in.IsVerified,
+			"is_verified":    intOr(in.IsVerified, 1),
 		}
 		if len(medias) > 0 {
 			payload["medias"] = medias
@@ -209,6 +280,9 @@ func main() {
 		}
 		if len(in.AdminIDs) > 0 {
 			payload["admin_ids"] = in.AdminIDs
+		}
+		if in.Extra != "" {
+			payload["extra"] = in.Extra // 溯源/查重，可塞 source_id
 		}
 
 		var created struct {
@@ -228,13 +302,15 @@ func main() {
 	// 4) 输出结果
 	out, _ := json.MarshalIndent(results, "", "  ")
 	_ = os.WriteFile(*flagOut, out, 0o644)
-	ok := 0
+	created, skipped := 0, 0
 	for _, r := range results {
-		if r.MerchantID != "" {
-			ok++
+		if r.Skipped {
+			skipped++
+		} else if r.MerchantID != "" {
+			created++
 		}
 	}
-	fmt.Printf("\n完成：成功 %d / 共 %d，结果已写入 %s\n", ok, len(results), *flagOut)
+	fmt.Printf("\n完成：新建 %d | 跳过(已存在) %d | 共 %d，结果已写入 %s\n", created, skipped, len(results), *flagOut)
 }
 
 // ============================================================
@@ -267,6 +343,32 @@ func (c *client) login(user, pass string) (string, error) {
 		return "", fmt.Errorf("登录响应未返回 token")
 	}
 	return out.Token, nil
+}
+
+// findMerchant 按名称查重：POST /internal/merchants/list keyword=name，再精确比对名称
+// （poi 非空时还要求 address_poi_id 一致，避免同名不同店误判）。命中返回 merchant_id。
+func (c *client) findMerchant(name, poi string) (string, error) {
+	var out struct {
+		List []struct {
+			MerchantID   string `json:"merchant_id"`
+			Name         string `json:"name"`
+			AddressPoiID string `json:"address_poi_id"`
+		} `json:"list"`
+	}
+	body := map[string]any{"page": 1, "size": 100, "keyword": name}
+	if err := c.postJSON("/merchants/list", body, &out); err != nil {
+		return "", err
+	}
+	for _, m := range out.List {
+		if m.Name != name { // keyword 是模糊匹配，这里精确比对
+			continue
+		}
+		if poi != "" && m.AddressPoiID != poi { // 同名但 poi 不同，视为不同店
+			continue
+		}
+		return m.MerchantID, nil
+	}
+	return "", nil
 }
 
 // postJSON 发送 JSON 请求并把 data 解析到 out
