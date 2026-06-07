@@ -34,14 +34,11 @@
 //     注意：视频宽高由 OSS 截帧识别，偶发为 0，必要时在输入数据里手填覆盖。
 //     另：now_medias 里【第一张图片】会被后端自动取为封面 now_cover。
 //
-//  4. POI（location_poi_id）—— 关键概念：
-//     - 它是【外部地图(高德/腾讯等)的 POI 标识】，后端不会生成，需要数据方提供。
-//     - 对“创建气泡”本身是【可选】的，留空也能建成功。
-//     - 但它是【气泡挂到商户的唯一关联键】：气泡的 location_poi_id 精确匹配某商户的
-//       address_poi_id（SQL: WHERE address_poi_id = ?）才会关联该商户；
-//       本接口【没有 merchant_id 字段】。想让气泡显示在对应商户下，就让气泡和
-//       该商户【使用同一个 poi 值】（与建商户脚本里填的 address_poi_id 一致）。
-//     - 切勿用空字符串去匹配（会误挂到第一条 poi 为空的商户）；本脚本仅在非空时发送。
+//  4. 气泡挂商户（二选一，详见 changeLog2.md）：
+//     ① now_merchant_id（推荐）—— 直接填后台 merchant_id，与 C 端 publish 一致，优先于 POI。
+//     ② location_poi_id —— 外部地图 POI id；不传 now_merchant_id 时，与商户 address_poi_id
+//        字符串相等则自动挂商户。两者都传时 now_merchant_id 优先，POI 只写地址不落商户。
+//     - 切勿用空字符串去匹配 POI（会误挂）；本脚本仅在非空时发送 location_poi_id。
 //     - 经纬度 location_latitude/longitude 与 POI 另算：用于 geohash/距离/地图，建议都提供。
 //
 //  5. 图片安审：upload 对图片会同步过内容安审，不过会直接报“文件未通过安审”。
@@ -115,14 +112,14 @@ type NowInput struct {
 	NowType    int     `json:"now_type"`    // 必填：1 动态 / 2 即刻邀约 / 3 预约
 	NowStatus  int     `json:"now_status"`  // 1 正常（默认）/ -1 屏蔽
 	NowWeight  float64 `json:"now_weight"`  // 权重（默认 100）
-	GroupID    string  `json:"group_id"`    // 关联的 IM 群聊 id（可选，先用 group 工具建群拿到）
+	GroupID         string `json:"group_id"`          // 关联的 IM 群聊 id（可选，先用 group 工具建群拿到）
+	NowMerchantID   string `json:"now_merchant_id"`   // 可选，直接挂商户；优先于 location_poi_id
 
 	// 媒体：http(s) 链接或本地路径，按顺序。第一张图片会被后端自动取为封面。
 	Images []string `json:"images"`
 	Videos []string `json:"videos"` // 视频（可选）；上传后 media_type=2
 
-	// 位置（可选）。location_poi_id 需数据方提供，命中商户 address_poi_id 时自动关联商户；
-	// 想挂到某商户名下就与该商户填同一个 poi 值（见文件头“导入须知”第4条）。
+	// 位置（可选）。now_merchant_id 直挂优先；否则 location_poi_id 命中商户 address_poi_id 时自动关联。
 	LocationPoiID   string   `json:"location_poi_id"`
 	LocationName    string   `json:"location_name"`
 	LocationAddress string   `json:"location_address"`
@@ -262,6 +259,9 @@ func main() {
 		}
 		if in.GroupID != "" {
 			payload["group_id"] = in.GroupID // 后端已支持，建群后把 group_id 填这里即可一步挂上
+		}
+		if in.NowMerchantID != "" {
+			payload["now_merchant_id"] = in.NowMerchantID
 		}
 		if in.LocationPoiID != "" {
 			payload["location_poi_id"] = in.LocationPoiID

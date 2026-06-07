@@ -1,17 +1,17 @@
 [
   {
     "user_id": "REPLACE_WITH_EXISTING_USER_ID",
-    "now_title": "示例气泡标题",
+    "now_title": "示例气泡标题（POI 挂商户）",
     "now_content": "爬虫抓取的气泡内容示例",
     "now_type": 1,
     "now_status": 1,
     "now_weight": 100,
     "images": [
-      "https://example.com/pic1.jpg",
-      "https://example.com/pic2.jpg"
+      "https://example.com/pic1.jpg"
     ],
     "videos": [],
     "group_id": "",
+    "now_merchant_id": "",
     "location_poi_id": "B000A0EXAMPLE",
     "location_name": "示例咖啡馆",
     "location_address": "北京市东城区示例路1号",
@@ -20,5 +20,16 @@
     "start_at": "2026-06-05 12:00:00",
     "created_at": "2026-06-05 12:00:00",
     "expired_at": "2026-06-12 12:00:00"
+  },
+  {
+    "user_id": "REPLACE_WITH_EXISTING_USER_ID",
+    "now_title": "店里新品试吃（直挂商户）",
+    "now_content": "已知 merchant_id 时推荐用 now_merchant_id，优先于 POI",
+    "now_type": 1,
+    "now_merchant_id": "REPLACE_WITH_MERCHANT_ID",
+    "group_id": "",
+    "location_latitude": 39.915,
+    "location_longitude": 116.404,
+    "expired_at": "2026-07-01 12:00:00"
   }
 ]
