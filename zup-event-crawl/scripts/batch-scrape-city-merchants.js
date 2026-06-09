@@ -7,7 +7,7 @@
  * 用法：
  *   node scripts/batch-scrape-city-merchants.js \
  *     --city=成都 \
- *     --list-file=data/各城市酒鬼地图/拆分结果/成都105.md
+ *     --list-file=data/城市商户清单/酒鬼地图统计/成都105.md
  */
 const fs = require("fs");
 const path = require("path");
@@ -24,6 +24,7 @@ const { extractAddressHints } = require("../lib/tencent-poi");
 const { fetchViaChrome, sleep } = require("../lib/chrome-fetch");
 const { importMerchants, openDatabase } = require("../lib/merchant-db");
 const { batchAutoPoi } = require("../lib/merchant-poi-batch");
+const { batchComposeMerchantImages } = require("../lib/compose-merchant-images-batch");
 const {
   countExistingScrapeStatus,
   finalizeCityMerchantList,
@@ -52,6 +53,7 @@ function parseArgs(argv) {
     dbPath: "",
     dryRun: false,
     skipPoi: false,
+    skipCompose: false,
     force: false,
     chromeWaitMs: 10000,
     taskDelayMs: 3500,
@@ -63,6 +65,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--skip-poi") options.skipPoi = true;
+    else if (arg === "--skip-compose") options.skipCompose = true;
     else if (arg === "--force") options.force = true;
     else if (arg.startsWith("--city=")) options.city = arg.slice("--city=".length);
     else if (arg.startsWith("--city-id=")) options.cityId = Number(arg.slice("--city-id=".length));
@@ -93,7 +96,7 @@ function printHelp() {
 
   node scripts/batch-scrape-city-merchants.js \\
     --city=成都 \\
-    --list-file=data/各城市酒鬼地图/拆分结果/成都105.md
+    --list-file=data/城市商户清单/酒鬼地图统计/成都105.md
 
 前提：Chrome 已登录大众点评。默认跳过清单里已标注「已抓取」的商户。
 `);
@@ -315,6 +318,18 @@ async function persistResults(options, listPath, report, merchantRows) {
         if (!row.ok) console.log(`  ✗ ${row.name} — ${row.error}`);
       }
     }
+
+    if (!options.skipCompose && merchantRows.length) {
+      console.log("\n合成 16:9 封面（模糊底图 + 原图居中）…");
+      const composeReport = await batchComposeMerchantImages(db, {
+        merchant_uids: merchantRows.map((row) => row.merchant_uid),
+        rootDir: root,
+        concurrency: 3,
+      });
+      console.log(`16:9 封面: ${composeReport.ok} 成功 / 跳过 ${composeReport.skip_done} / 无图 ${composeReport.skip_no_source} / 失败 ${composeReport.fail}`);
+    }
+
+    db.close();
   }
 
   const listUpdate = finalizeCityMerchantList(listPath, {
