@@ -3,24 +3,24 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Zup!｜AI 实时线下组局</title>
-<meta name="description" content="附近有人，AI 帮你约上。实时匹配附近同样想出门的人，自动组局、建群，把临时起意变成高质量线下见面。">
+<title>Zup!｜使用小提示</title>
+<meta name="description" content="看懂地图上的气泡颜色，自己发一条邀约。想省事，也可以让 AI 帮你约。">
 <meta name="keywords" content="Zup,AI组局,实时组局,线下社交,同城活动,即时邀约">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zup!">
-<meta property="og:title" content="Zup!｜AI 实时线下组局">
-<meta property="og:description" content="附近有人，AI 帮你约上。实时匹配附近同样想出门的人，自动组局、建群。">
+<meta property="og:title" content="Zup!｜使用小提示">
+<meta property="og:description" content="看懂地图上的气泡颜色，自己发一条邀约。想省事，也可以让 AI 帮你约。">
 <meta property="og:url" content="">
 <meta property="og:image" content="">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Zup!｜AI 实时线下组局">
-<meta name="twitter:description" content="附近有人，AI 帮你约上。实时匹配附近同样想出门的人。">
+<meta name="twitter:title" content="Zup!｜使用小提示">
+<meta name="twitter:description" content="看懂地图上的气泡颜色，自己发一条邀约。想省事，也可以让 AI 帮你约。">
 <meta name="twitter:image" content="">
-<meta itemprop="name" content="Zup!｜AI 实时线下组局">
-<meta itemprop="description" content="附近有人，AI 帮你约上。实时匹配附近同样想出门的人。">
+<meta itemprop="name" content="Zup!｜使用小提示">
+<meta itemprop="description" content="看懂地图上的气泡颜色，自己发一条邀约。想省事，也可以让 AI 帮你约。">
 <meta itemprop="image" content="">
 <link rel="icon" type="image/png" href="https://buzzin.oss-cn-beijing.aliyuncs.com/h5_event/zup-app-icon.png">
 <link rel="preconnect" href="https://cdn.nowmap.cn" crossorigin>
@@ -170,7 +170,7 @@ section{padding:0 20px}
     50%{opacity:1;transform:scale(1.25) rotate(20deg)}
 }
 
-.hero-eyebrow{font-size:12px;color:var(--sub);letter-spacing:2px;font-weight:500;margin-bottom:14px}
+.hero-eyebrow{font-size:12px;color:var(--sub);letter-spacing:.4px;font-weight:600;margin-bottom:14px}
 .hero-headline{font-size:30px;font-weight:800;line-height:1.3;margin-bottom:12px;letter-spacing:-.4px}
 .hero-headline em{font-style:normal;background:linear-gradient(135deg,var(--amber),var(--green));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
 .hero-lead{font-size:16px;color:var(--sub);line-height:1.75;max-width:320px;margin:0 auto 22px}
@@ -182,35 +182,18 @@ section{padding:0 20px}
 .hero-divider{width:40px;height:2px;background:linear-gradient(90deg,var(--amber),var(--green));margin:28px auto 0;opacity:.5;position:relative;z-index:3}
 .hero::after{content:"";position:absolute;bottom:0;left:0;right:0;height:60px;background:linear-gradient(180deg,transparent,var(--bg));z-index:3;pointer-events:none}
 
-/* ═══════ AI 怎么玩 ═══════ */
-.howto{padding:48px 20px 0}
-.steps{margin-top:24px;display:flex;flex-direction:column;gap:0;position:relative}
-.steps::before{content:"";position:absolute;left:23px;top:18px;bottom:18px;width:2px;background:linear-gradient(180deg,var(--amber),var(--green),rgba(46,232,194,.15))}
-.step{display:flex;gap:16px;align-items:flex-start;padding:14px 0;position:relative}
-.step-num{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:15px;font-weight:800;flex-shrink:0;position:relative;z-index:1;background:var(--bg2);border:1px solid var(--border)}
-.sn-1{color:var(--amber);box-shadow:0 0 0 6px var(--bg)}
-.sn-2{color:var(--green);box-shadow:0 0 0 6px var(--bg)}
-.sn-3{color:var(--pink);box-shadow:0 0 0 6px var(--bg)}
-.sn-4{color:var(--honey);box-shadow:0 0 0 6px var(--bg)}
-.step-body h3{font-size:16px;font-weight:700;margin-bottom:4px}
-.step-body p{font-size:15px;color:var(--sub);line-height:1.7}
-
-/* ═══════ 能力四点 ═══════ */
-.capabilities{padding:48px 20px 0}
-.cap-list{margin-top:22px;display:flex;flex-direction:column;gap:14px}
-.cap{padding:20px 18px;border-radius:18px;background:var(--card);border:1px solid var(--border);position:relative;overflow:hidden}
-.cap::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:0 3px 3px 0}
-.cap-1::before{background:linear-gradient(180deg,var(--amber),var(--green))}
-.cap-2::before{background:var(--amber)}
-.cap-3::before{background:var(--green)}
-.cap-4::before{background:var(--pink)}
-.cap-label{font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:8px}
-.cap-1 .cap-label{color:var(--amber)}
-.cap-2 .cap-label{color:var(--amber)}
-.cap-3 .cap-label{color:var(--green)}
-.cap-4 .cap-label{color:var(--pink)}
-.cap h3{font-size:17px;font-weight:800;margin-bottom:6px}
-.cap p{font-size:15px;color:var(--sub);line-height:1.7}
+/* ═══════ 真实界面举例 ═══════ */
+.shot{margin-top:22px}
+.shot-phone{margin-top:14px;border-radius:28px;overflow:hidden;border:1px solid rgba(255,255,255,.1);background:#111;box-shadow:0 18px 40px rgba(0,0,0,.4)}
+.shot-phone img{width:100%;display:block}
+.shot-copy{margin-top:0}
+.shot-copy h3{font-size:17px;font-weight:800;margin-bottom:4px}
+.shot-copy p{font-size:15px;color:var(--sub);line-height:1.7}
+.play{padding:48px 20px 0}
+.play-list{margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
+.play .shot{margin-top:0}
+.play .shot-copy h3{font-size:14px;line-height:1.35;margin-bottom:0}
+.play .shot-phone{margin-top:8px;border-radius:16px}
 
 /* ═══════ 场景横滑 ═══════ */
 .categories{padding:48px 20px 0}
@@ -234,9 +217,34 @@ section{padding:0 20px}
 .cd-7{background:#66bb6a;box-shadow:0 0 8px rgba(102,187,106,.4)}
 .cd-8{background:#42a5f5;box-shadow:0 0 8px rgba(66,165,245,.4)}
 
-/* ═══════ 地图 ═══════ */
+/* ═══════ 地图 · 气泡颜色 ═══════ */
 .map-section{padding:48px 20px 0}
-.map-preview{margin-top:20px;border-radius:16px;overflow:hidden;border:1px solid var(--border);position:relative}
+.color-board{margin-top:22px;border-radius:20px;overflow:hidden;border:1px solid var(--border);background:#121614}
+.color-stage{position:relative;padding:18px 8px 16px;background:radial-gradient(circle at 22% 42%,rgba(254,217,61,.16),transparent 42%),radial-gradient(circle at 80% 48%,rgba(46,232,194,.14),transparent 42%),linear-gradient(180deg,#1a211c,#101412)}
+.color-row{position:relative;z-index:1;display:flex;align-items:flex-start;justify-content:center;gap:12px}
+.color-pin{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;margin:0}
+.bubble-card{width:100%;height:auto;display:block;animation:bFloat 4.4s ease-in-out infinite}
+.color-row .color-pin:last-child .bubble-card{animation-delay:-1.6s}
+@keyframes bFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){.bubble-card{animation:none}}
+.pin-cap{text-align:center}
+.pin-cap strong{display:block;font-size:14px;font-weight:800;line-height:1.3}
+.pin-cap em{display:block;margin-top:2px;font-style:normal;font-size:12px;font-weight:700;letter-spacing:.3px}
+.pin-cap.teal em{color:var(--green)}
+.pin-cap.gold em{color:var(--amber)}
+.color-notes{border-top:1px solid var(--border)}
+.color-note{display:flex;gap:12px;align-items:flex-start;padding:16px}
+.color-note+.color-note{border-top:1px solid var(--border)}
+.note-swatch{width:14px;height:14px;border-radius:50%;flex-shrink:0;margin-top:4px}
+.note-swatch.teal{background:var(--green);box-shadow:0 0 8px rgba(46,232,194,.6)}
+.note-swatch.gold{background:var(--amber);box-shadow:0 0 8px rgba(254,217,61,.6)}
+.color-note h3{font-size:15px;font-weight:800;margin-bottom:4px}
+.color-note p{font-size:14px;color:var(--sub);line-height:1.75}
+.color-rule{margin:0;padding:14px 16px 16px;font-size:15px;line-height:1.7;font-weight:700;background:linear-gradient(90deg,rgba(46,232,194,.1),rgba(254,217,61,.1));border-top:1px solid var(--border)}
+.color-rule .t{color:var(--green)}
+.color-rule .g{color:var(--amber)}
+.map-caption{margin-top:18px;margin-bottom:10px;font-size:14px;color:var(--sub);line-height:1.7}
+.map-preview{border-radius:16px;overflow:hidden;border:1px solid var(--border);position:relative}
 .map-img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
 
 /* ═══════ 收束 CTA ═══════ */
@@ -308,136 +316,104 @@ section{padding:0 20px}
                 <span class="logo-star ls3" aria-hidden="true"></span>
                 <span class="logo-star ls4" aria-hidden="true"></span>
             </div>
-            <div class="hero-eyebrow">AI REAL-TIME MATCHING</div>
-            <h1 class="hero-headline">附近有人<br><em>AI 帮你约上</em></h1>
-            <p class="hero-lead">实时匹配附近同样想出门的人，自动组局、建群——临时起意，也能很快成行。</p>
-            <div class="hero-scenes" aria-label="典型场景">
-                <span class="hero-scene">喝一杯</span>
-                <span class="hero-scene">约饭</span>
-                <span class="hero-scene">羽毛球</span>
-                <span class="hero-scene">骑行</span>
-                <span class="hero-scene">桌游</span>
-                <span class="hero-scene">City Walk</span>
-                <span class="hero-scene">Livehouse</span>
-                <span class="hero-scene">看展</span>
-            </div>
+            <div class="hero-eyebrow">使用小贴士</div>
+            <h1 class="hero-headline">快速了解Zup!<br><em>实时地图</em></h1>
+            <p class="hero-lead">气泡类型 · 收录的同城活动 · AI组局</p>
             <div class="hero-divider"></div>
         </div>
     </div>
 </section>
 
-<!-- ═══ AI 怎么玩 ═══ -->
-<section class="howto reveal">
+<!-- ═══ 气泡颜色（优先） ═══ -->
+<section class="map-section reveal">
     <div class="sec-tag" style="color:var(--amber);background:rgba(254,217,61,.06);border:1px solid rgba(254,217,61,.08)">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        HOW IT WORKS
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><path d="M8 2v16M16 6v16"/></svg>
+        气泡类型
     </div>
-    <h2 class="sec-title">实时组局<br><span class="gradient-text">全新线下社交打开方式</span></h2>
-    <p class="sec-desc">不用自己发帖、等回复、拉群。选好此刻想干什么，剩下的交给 AI。</p>
-    <div class="steps">
-        <div class="step">
-            <div class="step-num sn-1">1</div>
-            <div class="step-body">
-                <h3>聊几句，认识你</h3>
-                <p>AI 先了解你的兴趣与出门偏好，形成可复用的社交画像。</p>
+    <h2 class="sec-title">邀约气泡、动态气泡<br><span class="gradient-text">以及活跃情况</span></h2>
+    <p class="sec-desc">明黄色是邀约，角标代表邀约类型；青绿色是动态，有人在分享此刻的状态。</p>
+    <div class="color-board">
+        <div class="color-stage">
+            <div class="color-row">
+                <figure class="color-pin">
+                    <img class="bubble-card" src="assets/bubble-gold.png?v=20261005" alt="明黄色邀约气泡：下班！哈酒去！" width="266" height="280">
+                    <figcaption class="pin-cap gold"><strong>邀约</strong><em>明黄色</em></figcaption>
+                </figure>
+                <figure class="color-pin">
+                    <img class="bubble-card" src="assets/bubble-teal.png?v=20261005" alt="青绿色动态气泡：分享一个好地方" width="266" height="280">
+                    <figcaption class="pin-cap teal"><strong>动态</strong><em>青绿色</em></figcaption>
+                </figure>
             </div>
         </div>
-        <div class="step">
-            <div class="step-num sn-2">2</div>
-            <div class="step-body">
-                <h3>选此刻想组的局</h3>
-                <p>咖啡、约饭、运动、桌游……可同时开多个，按实时意愿匹配。</p>
-            </div>
+        <div class="color-notes">
+            <article class="color-note">
+                <span class="note-swatch gold" aria-hidden="true"></span>
+                <div>
+                    <h3>明黄色 · 邀约</h3>
+                    <p>想找人一起喝一杯、约饭、运动——可以发布一个邀约</p>
+                </div>
+            </article>
+            <article class="color-note">
+                <span class="note-swatch teal" aria-hidden="true"></span>
+                <div>
+                    <h3>青绿色 · 动态</h3>
+                    <p>有人在分享此刻的新鲜事——可以发布一个动态</p>
+                </div>
+            </article>
         </div>
-        <div class="step">
-            <div class="step-num sn-3">3</div>
-            <div class="step-body">
-                <h3>AI 在附近寻找</h3>
-                <p>按兴趣、位置、时间智能匹配附近同样想出门的人。</p>
-            </div>
-        </div>
-        <div class="step">
-            <div class="step-num sn-4">4</div>
-            <div class="step-body">
-                <h3>成局，自动建群</h3>
-                <p>确认后生成邀约与专属群聊，线上聊短一点，线下见快一点。</p>
-            </div>
-        </div>
+        <p class="color-rule">气泡上方显示气泡内多久前有人活跃</p>
     </div>
-</section>
 
-<!-- ═══ 四能力 ═══ -->
-<section class="capabilities reveal">
-    <div class="sec-tag" style="color:var(--green);background:rgba(46,232,194,.06);border:1px solid rgba(46,232,194,.08)">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7L12 16.8 5.7 21l2.3-7-6-4.6h7.6z"/></svg>
-        WHAT YOU GET
-    </div>
-    <h2 class="sec-title">把线上聊天<br>变成<span class="gradient-text">高质量线下组局</span></h2>
-    <p class="sec-desc">打开 Zup!，总有人和你此刻一样，想出门。</p>
-    <div class="cap-list">
-        <article class="cap cap-1">
-            <div class="cap-label">01 · AI</div>
-            <h3>AI 实时组局</h3>
-            <p>按你的兴趣、位置、时间和实时意愿匹配附近用户，自动发起组局、生成邀约、创建群聊——组局更快，成局更容易。</p>
-        </article>
-        <article class="cap cap-2">
-            <div class="cap-label">02 · MAP</div>
-            <h3>实时活动地图</h3>
-            <p>附近正在发生的活动、即时邀约和热门聚会，一眼看清。过期自动隐藏，看到的都是此刻。</p>
-        </article>
-        <article class="cap cap-3">
-            <div class="cap-label">03 · NOW</div>
-            <h3>即时邀约</h3>
-            <p>随时发起邀约，也可以加入别人正在组织的局。无需提前规划，临时起意也能找到同行的人。</p>
-        </article>
-        <article class="cap cap-4">
-            <div class="cap-label">04 · CHAT</div>
-            <h3>群聊与线下连接</h3>
-            <p>每一场组局自动创建专属群聊，方便沟通、集合与互动，让见面这件事更快落地。</p>
-        </article>
-    </div>
 </section>
 
 <!-- ═══ 场景 ═══ -->
 <section class="categories reveal">
     <div class="sec-tag" style="color:var(--pink);background:rgba(255,107,138,.06);border:1px solid rgba(255,107,138,.08)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-        SCENES
+        同城活动收录
     </div>
-    <h2 class="sec-title">今天想干点什么<br><span class="gradient-text">总有人和你一样</span></h2>
-    <p class="sec-desc">从微醺拼桌到 City Walk，从球场到看展——选一种，AI 帮你约上。</p>
+    <h2 class="sec-title">全网收录<br><span class="gradient-text">同城线下活动</span></h2>
+    <p class="sec-desc">会定期收录其他三方高质量同城活动，在这里可以找到同行搭子，实时群聊，分享现况</p>
     <div class="cat-scroll">
         <div class="cat-list">
             <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/bar.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-1"></div><div class="cat-name"><span class="cat-emoji">🍻</span>喝一杯</div></div></div>
             <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/coffee.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-2"></div><div class="cat-name"><span class="cat-emoji">☕</span>Coffee Chat</div></div></div>
             <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/badminton.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-3"></div><div class="cat-name"><span class="cat-emoji">🏸</span>运动搭子</div></div></div>
             <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/picnic.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-4"></div><div class="cat-name"><span class="cat-emoji">🚶</span>City Walk</div></div></div>
-            <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/meet.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-5"></div><div class="cat-name"><span class="cat-emoji">🎲</span>桌游</div></div></div>
-            <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/live.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-6"></div><div class="cat-name"><span class="cat-emoji">🎵</span>Livehouse</div></div></div>
-            <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/camp.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-7"></div><div class="cat-name"><span class="cat-emoji">🖼️</span>看展</div></div></div>
+            <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/meet.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-5"></div><div class="cat-name"><span class="cat-emoji">💬</span>沙龙</div></div></div>
+            <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/live.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-6"></div><div class="cat-name"><span class="cat-emoji">🎵</span>音乐节</div></div></div>
+            <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/camp.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-7"></div><div class="cat-name"><span class="cat-emoji">🚗</span>周边游</div></div></div>
             <div class="cat"><div class="cat-img"><div class="cat-img-bg" style="background-image:url('https://cdn.nowmap.cn/h5_event/event/intro/ride.jpg?x-oss-process=image/quality,q_60')"></div><div class="cat-mask"></div><div class="cat-dot cd-8"></div><div class="cat-name"><span class="cat-emoji">🚴</span>骑行</div></div></div>
         </div>
     </div>
+    <p class="sec-desc" style="margin-top:16px">还有一些热门场所，会每天更新一个气泡，以方便大家在此组局，分享现场情报</p>
 </section>
 
-<!-- ═══ 地图 ═══ -->
-<section class="map-section reveal">
-    <div class="sec-tag" style="color:var(--amber);background:rgba(254,217,61,.06);border:1px solid rgba(254,217,61,.08)">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><path d="M8 2v16M16 6v16"/></svg>
-        LIVE MAP
+<!-- ═══ AI 组局（次要，用真实页面） ═══ -->
+<section class="play reveal">
+    <div class="sec-tag" style="color:var(--green);background:rgba(46,232,194,.06);border:1px solid rgba(46,232,194,.08)">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        AI组局助手
     </div>
-    <h2 class="sec-title">地图是舞台<br><span class="gradient-text">热闹一眼看清</span></h2>
-    <p class="sec-desc">活动、邀约、据点都在地图上。AI 帮你上场，地图帮你看见周围正在发生什么。</p>
-    <div class="map-preview">
-        <img class="map-img" src="https://cdn.nowmap.cn/h5_event/event/intro/map.jpg?x-oss-process=image/quality,q_60" alt="实时活动地图">
-    </div>
-</section>
-
-<!-- ═══ 收束 ═══ -->
-<section class="closing reveal">
-    <div class="closing-panel">
-        <p class="closing-q">今天想出门？</p>
-        <p class="closing-a">打开 Zup!，让 AI 帮你找到一起出门的人。</p>
+    <h2 class="sec-title">和AI聊一下<br><span class="gradient-text">帮你组局</span></h2>
+    <p class="sec-desc">首次匹配前会和AI进行几轮简单的对话，让AI了解你的偏好，找到更适合你的伙伴</p>
+    <div class="play-list">
+        <article class="shot">
+            <div class="shot-copy">
+                <h3>选好配置，点星芒</h3>
+            </div>
+            <div class="shot-phone">
+                <img src="https://buzzin.oss-cn-beijing.aliyuncs.com/website/2.png" alt="组局助手：勾选想组的局，轻触星芒开始匹配" loading="lazy">
+            </div>
+        </article>
+        <article class="shot">
+            <div class="shot-copy">
+                <h3>人齐了，进群聊</h3>
+            </div>
+            <div class="shot-phone">
+                <img src="https://buzzin.oss-cn-beijing.aliyuncs.com/website/3.png" alt="组局成立后进入群聊" loading="lazy">
+            </div>
+        </article>
     </div>
 </section>
 
@@ -445,13 +421,13 @@ section{padding:0 20px}
 <section class="join reveal">
     <div class="sec-tag" style="color:var(--coral);background:rgba(255,122,92,.06);border:1px solid rgba(255,122,92,.08)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
-        JOIN US
+        诚邀入驻
     </div>
-    <h2 class="sec-title">和我们一起<br><span class="gradient-text">让城市热闹起来</span></h2>
+    <h2 class="sec-title">活动主理人、商户<br><span class="gradient-text">认证+入驻</span></h2>
     <div class="join-cards">
         <div class="join-card jc-host">
             <div class="jc-title">活动发起人</div>
-            <p class="jc-desc">社群主理人、活动达人？在 Zup! 发局，让更多同频的人发现你。</p>
+            <p class="jc-desc">社群主理人、活动达人？诚邀入驻，让更多的人了解并加入你的活动。</p>
             <button class="jc-btn" onclick="showToast('host')">申请发起人认证 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
         </div>
         <div class="join-card jc-biz">
@@ -465,8 +441,7 @@ section{padding:0 20px}
 <!-- ═══ 页脚 ═══ -->
 <section class="footer reveal">
     <img class="footer-icon" src="https://buzzin.oss-cn-beijing.aliyuncs.com/h5_event/zup-app-icon.png" alt="Zup!">
-    <p class="footer-text">好玩的人和事都在附近<br>AI 帮你约上</p>
-    <div class="footer-sub">Zup! · AI 实时线下组局</div>
+    <p class="footer-text">Zup!<br>即刻欢聚</p>
 </section>
 
 </div>
@@ -474,7 +449,7 @@ section{padding:0 20px}
 <div class="toast" id="toast"></div>
 
 <script>
-document.title='Zup!｜AI 实时线下组局';
+document.title='Zup!｜使用小提示';
 var obs=new IntersectionObserver(function(entries){
     entries.forEach(function(e){if(e.isIntersecting){e.target.classList.add('visible');obs.unobserve(e.target)}})
 },{threshold:.01,rootMargin:'0px 0px 80px 0px'});
@@ -511,7 +486,7 @@ function showToast(type){
     });
 
     var WX_ID='wx4856a663c86fc338',WX_SIGN='https://zup.nowmap.cn/api/v1/wechat/js-sdk-signature';
-    var SD={title:'Zup!｜AI 实时线下组局',desc:'附近有人，AI 帮你约上。实时匹配附近同样想出门的人，自动组局、建群。',img:iconUrl};
+    var SD={title:'Zup!｜使用小提示',desc:'看懂地图上的气泡颜色，自己发一条邀约。想省事，也可以让 AI 帮你约。',img:iconUrl};
     (async function(){
         if(!/micromessenger/i.test(navigator.userAgent)||!window.wx)return;
         try{

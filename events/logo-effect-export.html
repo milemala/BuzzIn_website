@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zup Logo Effect Export</title>
+<style>
+html,body{margin:0;padding:0;background:#151517}
+body{display:grid;place-items:center;min-height:100vh;overflow:hidden}
+
+#capture{
+    width:1200px;height:1200px;
+    display:grid;place-items:center;
+    background:#151517;
+    position:relative;overflow:hidden
+}
+
+/*
+  策略：不要大圆盘光晕。
+  亮区只贴在 Logo 周围，用非正圆 + 极长衰减，外圈接近纯 #151517。
+*/
+.bloom-a{
+    position:absolute;left:50%;top:48%;width:620px;height:540px;
+    transform:translate(-52%,-48%) rotate(-8deg);pointer-events:none;z-index:0;
+    background:radial-gradient(ellipse at 45% 40%,
+        rgba(254,217,61,.16) 0%,
+        rgba(254,217,61,.06) 28%,
+        rgba(254,217,61,.015) 52%,
+        transparent 78%);
+    filter:blur(54px)
+}
+.bloom-b{
+    position:absolute;left:50%;top:52%;width:680px;height:600px;
+    transform:translate(-46%,-46%) rotate(12deg);pointer-events:none;z-index:0;
+    background:radial-gradient(ellipse at 55% 58%,
+        rgba(46,232,194,.14) 0%,
+        rgba(46,232,194,.05) 30%,
+        rgba(46,232,194,.012) 55%,
+        transparent 80%);
+    filter:blur(62px)
+}
+.bloom-c{
+    position:absolute;left:50%;top:50%;width:900px;height:860px;
+    transform:translate(-50%,-50%);pointer-events:none;z-index:0;
+    background:radial-gradient(circle at 50% 50%,
+        rgba(46,232,194,.035) 0%,
+        rgba(46,232,194,.012) 35%,
+        transparent 68%);
+    filter:blur(80px)
+}
+
+.logo-stage{
+    position:relative;width:400px;height:400px;z-index:1;
+    perspective:1800px
+}
+
+.logo-glow{
+    position:absolute;inset:-90px;border-radius:50%;pointer-events:none;z-index:0;
+    background:
+        radial-gradient(circle at 42% 36%,
+            rgba(254,217,61,.22) 0%,
+            rgba(254,217,61,.08) 22%,
+            rgba(254,217,61,.02) 45%,
+            transparent 68%),
+        radial-gradient(circle at 62% 68%,
+            rgba(46,232,194,.2) 0%,
+            rgba(46,232,194,.07) 24%,
+            rgba(46,232,194,.015) 48%,
+            transparent 70%);
+    filter:blur(34px);
+    opacity:1
+}
+
+.logo-ring,.logo-ring-2{
+    position:absolute;border-radius:50%;pointer-events:none;z-index:1
+}
+.logo-ring{
+    inset:18px;
+    background:conic-gradient(from 42deg,transparent 0 58%,rgba(254,217,61,.72),rgba(46,232,194,.78),transparent 82%);
+    -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 1px));
+    mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 1px));
+    opacity:.72;
+    filter:drop-shadow(0 0 18px rgba(46,232,194,.18)) blur(.4px);
+    transform:rotate(48deg)
+}
+.logo-ring-2{
+    inset:-20px;opacity:.32;
+    background:conic-gradient(from 200deg,transparent 0 62%,rgba(46,232,194,.5),rgba(254,217,61,.36),transparent 86%);
+    -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - .6px));
+    mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - .6px));
+    filter:blur(.5px);
+    transform:rotate(-72deg)
+}
+
+.logo-mark-wrap{
+    position:absolute;inset:46px;z-index:3;
+    display:grid;place-items:center;
+    transform:translateY(-10px) rotate(1deg);
+    filter:drop-shadow(0 18px 36px rgba(46,232,194,.24)) drop-shadow(0 0 28px rgba(254,217,61,.15))
+}
+.logo-mark{
+    width:100%;height:100%;object-fit:contain;display:block;
+    filter:brightness(1.05) saturate(1.1);
+    -webkit-user-drag:none;user-select:none
+}
+
+.logo-shimmer{
+    position:absolute;inset:46px;z-index:4;pointer-events:none;border-radius:48px;overflow:hidden;
+    -webkit-mask:url("https://buzzin.oss-cn-beijing.aliyuncs.com/h5_event/zup-logo-mark.png") center/contain no-repeat;
+    mask:url("https://buzzin.oss-cn-beijing.aliyuncs.com/h5_event/zup-logo-mark.png") center/contain no-repeat
+}
+.logo-shimmer::after{
+    content:"";position:absolute;inset:-40%;
+    background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.28) 48%,transparent 62%);
+    transform:translateX(4%) rotate(8deg);opacity:.5
+}
+
+.logo-star{
+    position:absolute;z-index:5;width:20px;height:20px;pointer-events:none;
+    background:radial-gradient(circle,rgba(68,240,208,.9) 0 28%,transparent 34%),
+        linear-gradient(#44f0d0,#44f0d0) center/3px 100% no-repeat,
+        linear-gradient(#44f0d0,#44f0d0) center/100% 3px no-repeat;
+    filter:drop-shadow(0 0 10px rgba(46,232,194,.7));
+    opacity:.8
+}
+.ls1{top:42px;left:50px;transform:scale(1.1) rotate(12deg)}
+.ls2{top:78px;right:34px;width:15px;height:15px;transform:scale(1) rotate(8deg);opacity:.7}
+.ls3{bottom:64px;left:38px;width:16px;height:16px;transform:scale(1.05) rotate(18deg);opacity:.72}
+.ls4{bottom:86px;right:64px;width:13px;height:13px;transform:scale(.95) rotate(22deg);opacity:.65}
+</style>
+</head>
+<body>
+<div id="capture">
+    <div class="bloom-a" aria-hidden="true"></div>
+    <div class="bloom-b" aria-hidden="true"></div>
+    <div class="bloom-c" aria-hidden="true"></div>
+    <div class="logo-stage" aria-label="Zup!">
+        <div class="logo-glow"></div>
+        <div class="logo-ring"></div>
+        <div class="logo-ring-2"></div>
+        <div class="logo-mark-wrap">
+            <img class="logo-mark" src="https://buzzin.oss-cn-beijing.aliyuncs.com/h5_event/zup-logo-mark.png" alt="Zup!" width="308" height="314" decoding="async">
+        </div>
+        <div class="logo-shimmer" aria-hidden="true"></div>
+        <span class="logo-star ls1" aria-hidden="true"></span>
+        <span class="logo-star ls2" aria-hidden="true"></span>
+        <span class="logo-star ls3" aria-hidden="true"></span>
+        <span class="logo-star ls4" aria-hidden="true"></span>
+    </div>
+</div>
+</body>
+</html>

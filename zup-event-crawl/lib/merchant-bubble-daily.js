@@ -4,6 +4,8 @@ const { normalizeBuzzEnv } = require("./buzz-env");
 const { getMerchantBubbleRoster, listMerchantsToPublish } = require("./merchant-bubble");
 const { merchantAdminUserId } = require("./merchant-admin-user");
 
+const { transaction } = require("./merchant-bubble-progress");
+const RESUME_KEY = "merchant_bubble_resume_prod";
 const SCHEDULE_PREFIX = "merchant_bubble_daily_schedule";
 const CHECK_MS = 1000;
 const GRACE_SECONDS = 30;
@@ -143,6 +145,7 @@ function publishOptionsFromSchedule(schedule, merchantUids) {
     buzz_env: schedule.buzz_env,
     city: "",
     merchant_uids: merchantUids,
+    useZupIm: schedule.buzz_env === "prod" && schedule.group_mode === "use_merchant",
     publisher_mode: schedule.publisher_mode,
     publish_user_id: schedule.publish_user_id,
     group_mode: schedule.group_mode,
@@ -166,11 +169,15 @@ function rememberRun(db, schedule, patch) {
   return next;
 }
 
-async function runDueSchedule(db, buzzEnv, deps, nowParts = shanghaiParts()) {
+async function runDueSchedule(db, buzzEnv, deps, nowParts = shanghaiParts(), onStartup = false) {
   const schedule = getDailySchedule(db, buzzEnv);
-  if (!isDailyScheduleDue(schedule, nowParts)) return { ran: false };
+  const saved = onStartup && buzzEnv === "prod" && schedule.enabled && schedule.group_mode === "use_merchant"
+    ? JSON.parse(getMetaValue(db, RESUME_KEY, "null")) : null;
+  const resume = saved && saved.day === nowParts.date && saved.job === schedule.last_job_id;
+  if (!resume && !isDailyScheduleDue(schedule, nowParts)) return { ran: false };
+  const remaining = resume ? new Set(saved.uids) : null;
   const enabledUids = getMerchantBubbleRoster(db, { buzz_env: schedule.buzz_env }).items
-    .filter((item) => item.enabled !== false)
+    .filter((item) => item.enabled !== false && (!remaining || remaining.has(item.merchant_uid)))
     .map((item) => item.merchant_uid);
   if (!enabledUids.length) {
     rememberRun(db, schedule, {
@@ -181,6 +188,7 @@ async function runDueSchedule(db, buzzEnv, deps, nowParts = shanghaiParts()) {
     return { ran: true, started: false };
   }
   const options = publishOptionsFromSchedule(schedule, enabledUids);
+  if (options.useZupIm) options.deliveryDay = nowParts.date;
   const targets = await listMerchantsToPublish(db, options);
   if (!targets.length) {
     rememberRun(db, schedule, {
@@ -202,17 +210,37 @@ async function runDueSchedule(db, buzzEnv, deps, nowParts = shanghaiParts()) {
     }
   }
   options.merchant_uids = targets.map((item) => item.merchant_uid);
-  const jobId = deps.startPublishBatchJob(db, options);
-  rememberRun(db, schedule, {
-    last_run_on: nowParts.date,
-    last_message: `${nowParts.date} ${schedule.time} 已开始发布 ${options.merchant_uids.length} 家`,
-    last_job_id: jobId,
+  options.onScheduleFinished = job => transaction(db, () => {
+    const current = getDailySchedule(db, buzzEnv);
+    if (current.last_job_id !== job.id) return;
+    const outcome = job.status === "error" ? "任务异常" : job.status === "canceled" ? "已停止" : "已完成";
+    const message = `${nowParts.date} ${schedule.time} ${outcome}，成功 ${job.ok_count - job.skipped} 家，失败 ${job.fail_count} 家，跳过 ${job.skipped} 家`;
+    rememberRun(db, current, { last_message: message });
+    if (options.useZupIm && job.status !== "error") setMetaValue(db, RESUME_KEY, "null");
+    console.log(`商户气泡 ${buzzEnv} ${message}`);
   });
+  const jobId = await transaction(db, () => {
+    const current = getDailySchedule(db, buzzEnv);
+    if (!current.enabled || current.last_job_id !== schedule.last_job_id ||
+        current.last_run_on !== schedule.last_run_on) return "";
+    const id = deps.startPublishBatchJob(db, options);
+    if (options.useZupIm) setMetaValue(db, RESUME_KEY, {
+      day: nowParts.date, job: id, uids: options.merchant_uids,
+    });
+    rememberRun(db, current, {
+      last_run_on: nowParts.date,
+      last_message: `${nowParts.date} ${schedule.time} ${resume ? "断点续发" : "已开始发布"} ${options.merchant_uids.length} 家`,
+      last_job_id: id,
+    });
+    return id;
+  });
+  if (!jobId) return { ran: false };
   return { ran: true, started: true, job_id: jobId, total: options.merchant_uids.length };
 }
 
 function startDailyScheduleLoop(db, deps) {
   let ticking = false;
+  let startup = true;
   const tick = async () => {
     if (ticking) return;
     ticking = true;
@@ -220,7 +248,8 @@ function startDailyScheduleLoop(db, deps) {
       const nowParts = shanghaiParts();
       for (const buzzEnv of ["test", "prod"]) {
         try {
-          await runDueSchedule(db, buzzEnv, deps, nowParts);
+          await runDueSchedule(db, buzzEnv, deps, nowParts, startup);
+          if (buzzEnv === "prod") startup = false;
         } catch (error) {
           console.error(`定时发布 ${buzzEnv} 失败：${error.message}`);
         }
@@ -238,6 +267,7 @@ module.exports = {
   getDailySchedule,
   isDailyScheduleDue,
   normalizeDailyTime,
+  publishOptionsFromSchedule,
   runDueSchedule,
   saveDailySchedule,
   shanghaiParts,

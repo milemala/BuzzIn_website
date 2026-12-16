@@ -1,5 +1,7 @@
 # AI 协作说明（zup-event-crawl）
 
+> **2026-12-16 起活动抓取优先读 [主流程首节](docs/event-crawl-master-workflow.md)**：仅增量录入线上审核台，暂不执行自动挡下/过滤，原海报不换，精确或同址近似 POI 同批补齐并标依据。旧本地命令不可直接当线上入口；不自动通过或发布。
+
 > **受众：执行任务的 Cursor Agent。** 终端用户不读本文件；用户只对 Agent **用自然语言提需**，Agent 包办后续。
 
 > **硬性门禁**：仓库根 [`.cursor/rules/zup-event-crawl-hard-gates.mdc`](../../.cursor/rules/zup-event-crawl-hard-gates.mdc)（`alwaysApply`）。posterBox 须读图标框；`extract` 脚本守卫会拒绝模板坐标与缺 meta。

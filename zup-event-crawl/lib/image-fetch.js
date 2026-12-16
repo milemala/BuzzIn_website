@@ -6,6 +6,7 @@ const path = require("path");
 const { getComposedImagePath, parseComposedEventUid } = require("./composed-image");
 const { getScrapeLocalImagePath } = require("./scrape-local-image");
 const { normalizeMerchantImageUrl } = require("./merchant-image-url");
+const { isImageLocallyAvailable, writeImageAtomically } = require("./local-image-file");
 
 function resolveRemoteImageUrl(src) {
   return normalizeMerchantImageUrl(String(src || "").trim());
@@ -43,7 +44,9 @@ function getCachedImagePath(cacheDir, src, contentType) {
 function findCachedImage(cacheDir, src) {
   if (!cacheDir || !fs.existsSync(cacheDir)) return null;
   const hashPrefix = crypto.createHash("sha1").update(src).digest("hex");
-  const match = fs.readdirSync(cacheDir).find((name) => name.startsWith(hashPrefix));
+  const match = fs.readdirSync(cacheDir).find((name) => (
+    name.startsWith(hashPrefix) && isImageLocallyAvailable(path.join(cacheDir, name))
+  ));
   return match ? path.join(cacheDir, match) : null;
 }
 
@@ -58,6 +61,21 @@ function readComposedImage(src, options = {}) {
 }
 
 async function fetchRemoteImage(src, options = {}) {
+  const timeoutMs = options.timeoutMs || 30000;
+  let timer;
+  try {
+    return await Promise.race([
+      fetchRemoteImageContent(src, options, timeoutMs),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`下载媒体超时（${timeoutMs}ms）`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchRemoteImageContent(src, options, timeoutMs) {
   const referer = options.referer || defaultReferer(src) || undefined;
   const response = await fetch(src, {
     headers: {
@@ -65,7 +83,7 @@ async function fetchRemoteImage(src, options = {}) {
       Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
       ...(referer ? { Referer: referer } : {}),
     },
-    signal: options.signal,
+    signal: options.signal || AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
     throw new Error(`下载媒体失败 HTTP ${response.status}`);
@@ -108,13 +126,16 @@ async function readImageSource(src, options = {}) {
   if (options.cacheDir) {
     fs.mkdirSync(options.cacheDir, { recursive: true });
     const savePath = getCachedImagePath(options.cacheDir, url, result.contentType);
-    fs.writeFileSync(savePath, result.buffer);
+    writeImageAtomically(savePath, result.buffer);
     result.filename = path.basename(savePath);
   }
   return result;
 }
 
 function readImageFile(filePath) {
+  if (!isImageLocallyAvailable(filePath)) {
+    throw new Error(`图片未在本地下载或不可用: ${filePath}`);
+  }
   const filename = path.basename(filePath);
   return {
     buffer: fs.readFileSync(filePath),
@@ -133,7 +154,7 @@ async function ensureImageCached(originalUrl, cacheDir, options = {}) {
     if (!cacheDir) return getComposedImagePath(parseComposedEventUid(url), options.rootDir);
     fs.mkdirSync(cacheDir, { recursive: true });
     const savePath = getCachedImagePath(cacheDir, url, composed.contentType);
-    fs.writeFileSync(savePath, composed.buffer);
+    writeImageAtomically(savePath, composed.buffer);
     return savePath;
   }
 
@@ -155,7 +176,7 @@ async function ensureImageCached(originalUrl, cacheDir, options = {}) {
   if (!cacheDir) return null;
   fs.mkdirSync(cacheDir, { recursive: true });
   const savePath = getCachedImagePath(cacheDir, url, result.contentType);
-  fs.writeFileSync(savePath, result.buffer);
+  writeImageAtomically(savePath, result.buffer);
   return savePath;
 }
 

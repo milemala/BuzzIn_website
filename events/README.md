@@ -12,7 +12,8 @@
 活动抓取与本地审核台见仓库内 [`../zup-event-crawl`](../zup-event-crawl)（[`CRAWL-SERVICE.md`](CRAWL-SERVICE.md)）。
 
 当前页面：
-- `zup-intro.html`（产品介绍 H5：**AI 实时线下组局**；主标题「附近有人，AI 帮你约上」；图标 CDN `https://buzzin.oss-cn-beijing.aliyuncs.com/h5_event/zup-app-icon.png`）
+- `bubble-light-up.html`（邀约气泡点亮测试：五个版本可切换。另有「首次说明」弹窗，用真实青绿、明黄气泡说明：刚发布是青绿，有人参与就变成明黄）
+- `zup-intro.html`（App 使用小提示：先看气泡颜色，再引导自己发邀约，最后用一句短说明和两张并排界面介绍 AI 组局）
 - `logo-map-preview.html`（Logo 动效叠地图首页截图预览；与「伙伴在附近」头像行对齐，可切换 70/75/80）
 - `logo-y-spin.html`（App 登录页背景 · 1242×2688：Logo 绕 Y 轴惯性旋转 + 精简文案；无按钮，供 App 叠层使用）
 - `logo-3d-y-spin.html`（Three.js 亚克力叠层预览：Y 轴整圈惯性旋转，6s 无缝）
@@ -30,6 +31,7 @@
 - `publish-quick.html`（快捷发布原型：单页先选“我组局/我有空”，再动态展示对应字段；我组局需地点+时间，我有空仅需地点）
 - `chat-list-recommend.html`（聊天列表推荐位原型：在聊天 Tab 下方、会话列表上方放置“当前城市大群”推荐卡，支持一键加入并置顶）
 - `tonight-drink.html`（约酒专题 · App 内嵌：**约个小酒**；用筛选截图教用户勾选「小酌」看酒局；无下载按钮）
+- `city-landmarks.html`（热门地标专题 · App 内嵌：各城市地标每天一条新邀约；想来的人结伴同行，已经在现场的人发实时情况；无下载按钮）
 - `assets/tonight-drink-filter.png`（约个小酒页：地图漏斗 → 勾选「小酌」指引图）
 - `assets/tonight-drink-entry.png` / `tonight-drink-entry-2469.gif` / `tonight-drink-entry-6862.gif` / `tonight-drink-entry-4360.gif` / `tonight-drink-entry-4078.gif`（约个小酒入口：透明底静图 + 即梦循环抠图 GIF，480² / 25fps；按视频编号分开存方便对比。重导：`python3.11 scripts/export-tonight-drink-video-gif.py <视频>`，默认按编号另存，不覆盖旧文件）
 - `assets/tonight-drink-entry-4360-320.gif` / `tonight-drink-entry-4078-320.gif` / `tonight-drink-entry-4078-240.gif`（压缩稿：4360 为 320² / 25fps；4078-240 为 240² / 20fps，去掉片头 10 帧）

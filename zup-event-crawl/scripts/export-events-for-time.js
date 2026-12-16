@@ -9,6 +9,7 @@
  *   node scripts/export-events-for-time.js --source=xiaohongshu --all-cities
  */
 
+const { workbenchFilterSql } = require("../lib/event-review-policy");
 const fs = require("fs");
 const path = require("path");
 const { openDatabase } = require("../lib/review-db");
@@ -48,8 +49,8 @@ function main() {
   try {
     let sql = `
       SELECT event_uid, city, title, time_text, start_date, end_date, source, raw_detail_text, raw_detail_html
-      FROM events
-      WHERE 1 = 1
+      FROM events e
+      WHERE ${workbenchFilterSql()}
     `;
     const params = [];
     if (!options.allCities) {

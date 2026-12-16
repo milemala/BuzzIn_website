@@ -2,8 +2,9 @@
 "use strict";
 
 /**
- * 从审核台清掉不结伴类型，并删除已同步到 Zup 的气泡。
- * 远程删除失败的活动留在审核台，方便下次再删。
+ * 旧脚本：从审核台删掉不结伴类型。
+ * 现在这类活动要留在审核台并标成「过滤」，不要再跑删除。
+ * 只有明确加上 --force 才会按旧方式删除。
  *
  *   node scripts/purge-low-social-events.js --dry-run
  *   node scripts/purge-low-social-events.js
@@ -20,9 +21,10 @@ const root = path.join(__dirname, "..");
 const defaultDb = path.join(root, "data", "review.db");
 
 function parseArgs(argv) {
-  const options = { dbPath: defaultDb, dryRun: false };
+  const options = { dbPath: defaultDb, dryRun: false, force: false };
   for (const arg of argv.slice(2)) {
     if (arg === "--dry-run") options.dryRun = true;
+    else if (arg === "--force") options.force = true;
     else if (arg.startsWith("--db=")) options.dbPath = arg.slice("--db=".length);
   }
   return options;
@@ -88,6 +90,10 @@ function deleteLocalEvent(db, eventUid) {
 
 async function main() {
   const options = parseArgs(process.argv);
+  if (!options.force) {
+    console.error("这类活动现在会进审核台并标成「过滤」，不再删除。只有确认要删掉时才加 --force。");
+    process.exit(1);
+  }
   const db = openDatabase(options.dbPath);
   const matches = loadMatches(db);
   const unexpired = matches.filter((item) => item.unexpired).length;

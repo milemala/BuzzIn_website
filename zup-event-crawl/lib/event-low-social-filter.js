@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 不适合 Zup 结伴社交的活动，入库前丢弃，审核台里也不保留。
+ * 不适合 Zup 结伴社交的活动仍入库，但标成「过滤」，不进待定。
  * 演唱会、音乐节、脱口秀留下。跟团行程里顺带写了音乐节的，仍按旅游丢掉。
  * 艺术季、艺术展、作品展、博物馆/美术馆和特展、个展也不要。
  * 文化节、光影节、只有分会场名字的标题、逛公园也不要。
@@ -179,6 +179,27 @@ function collectTags(title, head) {
   return tags;
 }
 
+function intakeFilterReason(event = {}, eventType = "") {
+  const lowSocial = matchLowSocialEvent(event);
+  if (lowSocial) return lowSocial.reason;
+
+  const type = String(eventType || event.doubanEventType || event.douban_event_type || "").trim();
+  const detail = event.detailText || event.rawDetailText || event.raw_detail_text || "";
+  const haystack = `${event.title || ""} ${event.owner || ""} ${event.location || ""} ${detail}`;
+
+  if (type) {
+    if (/^戏剧-戏曲/.test(type) || /^戏曲/.test(type)) return "戏曲";
+    if (/^公益/.test(type)) return "公益";
+    if (/^课程/.test(type)) return "课程";
+  }
+  if (/戏曲|京剧|昆曲|豫剧|越剧|黄梅戏|评剧|沪剧|秦腔|粤剧|川剧|梆子|折子戏|梨园/.test(haystack)) {
+    return "戏曲";
+  }
+  if (/公益/.test(`${event.title || ""} ${event.owner || ""}`)) return "公益";
+  if (/课程|培训课|认证课|体验课|学习班|研习班/.test(event.title || "")) return "课程";
+  return "";
+}
+
 function matchLowSocialEvent(event = {}) {
   const title = String(event.title || "").trim();
   if (!title) return null;
@@ -192,6 +213,7 @@ function matchLowSocialEvent(event = {}) {
 }
 
 module.exports = {
+  intakeFilterReason,
   matchLowSocialEvent,
   isProtectedShow,
 };

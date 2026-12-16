@@ -22,6 +22,23 @@ function boxKey(box) {
   return `${box.x},${box.y},${box.w},${box.h}`;
 }
 
+// A publisher may place independently designed posters in equal-size frames.
+// Width repetition alone cannot distinguish that from Agent coordinate reuse.
+// Require an explicit, per-slide visual review before accepting that layout.
+function hasVerifiedSourceFrames(entries, meta) {
+  const review = meta?.sourceFrameReview;
+  if (review?.method !== "agent_visual_per_slide" || !review.reason?.trim()) return false;
+  const slides = new Set();
+  return entries.every(([slot, entry]) => {
+    const item = review.slots?.[slot];
+    const slide = entry.posterBox.slide || entry.slide;
+    if (!item?.reviewedAt || !item.reason?.trim() || item.slide !== slide) return false;
+    if (slides.has(slide)) return false;
+    slides.add(slide);
+    return boxKey(item.posterBox) === boxKey(entry.posterBox);
+  });
+}
+
 /**
  * @returns {{ ok: boolean, errors: string[], warnings: string[] }}
  */
@@ -32,6 +49,7 @@ function validateVisionPosterBoxes(vision, options = {}) {
   if (!entries.length) return { ok: true, errors, warnings };
 
   const meta = options.meta;
+  const verifiedSourceFrames = hasVerifiedSourceFrames(entries, meta);
   if (!meta) {
     errors.push(
       `缺少 ${META_FILENAME}：有 posterBox 时须在同目录写入标框元数据（至少含 labeledAt）`,
@@ -52,8 +70,8 @@ function validateVisionPosterBoxes(vision, options = {}) {
 
   for (const [k, slots] of byKey.entries()) {
     if (slots.length >= 3) {
-      errors.push(
-        `模板坐标：${slots.length} 场共用 posterBox ${k}（${slots.slice(0, 5).join(", ")}${slots.length > 5 ? "…" : ""}）— 须逐场重标`,
+      (verifiedSourceFrames ? warnings : errors).push(
+        `${verifiedSourceFrames ? "已逐页视觉核实的同尺寸原帖框" : "模板坐标"}：${slots.length} 场共用 posterBox ${k}（${slots.slice(0, 5).join(", ")}${slots.length > 5 ? "…" : ""}）${verifiedSourceFrames ? "— 保留裁图抽查" : "— 须逐场重标"}`,
       );
     } else if (slots.length === 2) {
       warnings.push(`两场共用坐标 ${k}：${slots.join(", ")}（请确认是否真为相同尺寸）`);
@@ -65,8 +83,8 @@ function validateVisionPosterBoxes(vision, options = {}) {
   if (dominantW != null && entries.length >= 6) {
     const sameW = widths.filter((w) => w === dominantW).length;
     if (sameW / widths.length >= 0.7) {
-      errors.push(
-        `${sameW}/${widths.length} 场 posterBox 宽度同为 ${dominantW}px（≥70%）— 疑似脚本套版，禁止 extract，须重标`,
+      (verifiedSourceFrames ? warnings : errors).push(
+        `${sameW}/${widths.length} 场 posterBox 宽度同为 ${dominantW}px（≥70%）${verifiedSourceFrames ? "— 原帖等宽排版已逐页视觉核实，保留裁图抽查" : "— 疑似脚本套版，禁止 extract，须重标"}`,
       );
     }
   }

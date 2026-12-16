@@ -20,9 +20,9 @@ const { composeScrapedEventImage } = require("../lib/compose-event-images-batch"
 const { ensureImageCached } = require("../lib/image-fetch");
 const { batchEventAutoPoi } = require("../lib/event-poi-batch");
 const { buildDateWindowFromEvents, buildEventDates } = require("../lib/event-dates");
-const { buildPendingClassificationFields } = require("../lib/event-classification");
+const { buildFilteredClassificationFields, buildPendingClassificationFields } = require("../lib/event-classification");
 const { eventUidFor, importPayload, openDatabase, syncEventPoiCoordinates } = require("../lib/review-db");
-const { matchLowSocialEvent } = require("../lib/event-low-social-filter");
+const { intakeFilterReason } = require("../lib/event-low-social-filter");
 const {
   eventContentDedupKey,
   loadContentDedupKeys,
@@ -148,28 +148,7 @@ function parseDoubanEventType(detailHtml) {
 }
 
 function getExcludeReason(event, eventType = "") {
-  const lowSocial = matchLowSocialEvent({
-    title: event.title,
-    body: event.body,
-    rawDetailText: event.detailText || event.rawDetailText,
-  });
-  if (lowSocial) return lowSocial.reason;
-
-  const type = String(eventType || event.doubanEventType || "").trim();
-  const haystack = `${event.title} ${event.owner} ${event.location} ${event.detailText || event.rawDetailText || ""}`;
-
-  if (type) {
-    if (/^戏剧-戏曲/.test(type) || /^戏曲/.test(type)) return "戏曲";
-    if (/^公益/.test(type)) return "公益";
-    if (/^课程/.test(type)) return "课程";
-  }
-
-  if (/戏曲|京剧|昆曲|豫剧|越剧|黄梅戏|评剧|沪剧|秦腔|粤剧|川剧|梆子|折子戏|梨园/.test(haystack)) {
-    return "戏曲";
-  }
-  if (/公益/.test(`${event.title} ${event.owner}`)) return "公益";
-  if (/课程|培训课|认证课|体验课|学习班|研习班/.test(event.title || "")) return "课程";
-  return "";
+  return intakeFilterReason(event, eventType);
 }
 
 function isLegacyFileTarget(filePath) {
@@ -533,7 +512,7 @@ async function main() {
     skippedDuplicate: 0,
     skippedTitleLocation: 0,
     skippedTitlePoi: 0,
-    skippedExcluded: 0,
+    filtered: 0,
     detailFailed: 0,
     composeOk: 0,
     composeFail: 0,
@@ -545,12 +524,7 @@ async function main() {
       continue;
     }
 
-    const listExcludeReason = getExcludeReason(event);
-    if (listExcludeReason) {
-      counters.skippedExcluded += 1;
-      console.log(`Skip list [${listExcludeReason}] ${event.title}`);
-      continue;
-    }
+    let filterReason = getExcludeReason(event);
 
     try {
       let detailHtml = readDetailHtmlFromCache(event);
@@ -571,11 +545,7 @@ async function main() {
       applyDoubanEventTime(event, detailHtml);
       event.eventDates = [];
       const detailExcludeReason = getExcludeReason(event, event.doubanEventType);
-      if (detailExcludeReason) {
-        counters.skippedExcluded += 1;
-        console.log(`Skip detail [${detailExcludeReason}/${event.doubanEventType || "未知类型"}] ${event.title}`);
-        continue;
-      }
+      if (detailExcludeReason) filterReason = detailExcludeReason;
       const largeImage = matchOne(detailHtml, /<img id="poster_img" itemprop="image" src="([^"]+)"/);
       if (largeImage) event.image = largeImage;
       if (event.image) {
@@ -616,9 +586,15 @@ async function main() {
       event.rawDetailHtml = "";
       event.detailError = error.message;
       console.warn(`Detail failed ${event.title}: ${error.message}`);
-      continue;
+      if (!filterReason) continue;
     }
-    const classification = buildPendingClassificationFields(event.doubanEventType);
+    const classification = filterReason
+      ? buildFilteredClassificationFields(filterReason, event.doubanEventType)
+      : buildPendingClassificationFields(event.doubanEventType);
+    if (filterReason) {
+      counters.filtered += 1;
+      console.log(`过滤 [${filterReason}] ${event.title}`);
+    }
     event.category = classification.category;
     event.score = classification.score;
     event.suggested = classification.suggested;
@@ -691,7 +667,7 @@ async function main() {
   writeCityResults(events);
   await autoPoiImportedEvents(events);
   console.log(`Wrote ${events.length} new ${city} events to ${output} (${mode})`);
-  console.log(`List ${counters.listTotal} · skipped existing ${counters.skippedExisting} · skipped duplicate ${counters.skippedDuplicate} · skipped title+location ${counters.skippedTitleLocation} · skipped title+poi ${counters.skippedTitlePoi} · skipped excluded ${counters.skippedExcluded} · detail failed ${counters.detailFailed} · 4:3 composed ${counters.composeOk} · compose failed ${counters.composeFail}`);
+  console.log(`List ${counters.listTotal} · skipped existing ${counters.skippedExisting} · skipped duplicate ${counters.skippedDuplicate} · skipped title+location ${counters.skippedTitleLocation} · skipped title+poi ${counters.skippedTitlePoi} · filtered ${counters.filtered} · detail failed ${counters.detailFailed} · 4:3 composed ${counters.composeOk} · compose failed ${counters.composeFail}`);
   console.log(events.map((event) => `${event.sourcePosition}. ${event.score} ${event.category} ${event.title}`).join("\n"));
   } finally {
     titlePoiDb?.close();

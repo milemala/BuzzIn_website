@@ -19,6 +19,7 @@ const {
   syncEventPoiCoordinates,
 } = require("../lib/review-db");
 
+const { findTitlePoiUnexpiredConflict } = require("../lib/event-content-dedup");
 const { poiDecisionsPath } = require("../lib/export-poi-pending");
 const { resolveTencentPoiCoords } = require("../lib/poi-coords-resolve");
 
@@ -134,9 +135,21 @@ async function main() {
           const searchKeywords = Array.isArray(decision.search_keywords_tried)
             ? decision.search_keywords_tried
             : [];
+          // A shared building or entrance is not proof that two events are identical.
+          // Leave this conflict untouched for human review, without rejecting either row.
+          const subject = getEventByUid(db, eventUid);
+          const conflict = subject && findTitlePoiUnexpiredConflict(
+            db, eventUid, subject.city, subject.title, poi.poi_id
+          );
+          if (conflict && (decision.poi_match_source === "agent_anchor" ||
+              getEventByUid(db, conflict.event_uid)?.poi_match_source === "agent_anchor")) {
+            summary.skip += 1;
+            console.log(`近似定位同名冲突，留人工核对场次：${eventUid} / ${conflict.event_uid}`);
+            continue;
+          }
           const applyResult = applyEventPoiSelection(db, eventUid, poi, {
             candidates,
-            matchSource: "agent",
+            matchSource: decision.poi_match_source === "agent_anchor" ? "agent_anchor" : "agent",
             agentDoubtful: agentMeta.agent.doubtful,
             agentReason: agentMeta.agent.reason,
             agentSearchKeyword: String(searchKeywords[0] || "").trim(),

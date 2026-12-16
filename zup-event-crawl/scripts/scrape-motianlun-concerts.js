@@ -14,9 +14,9 @@
  */
 
 const path = require("path");
-const { buildPendingClassificationFields } = require("../lib/event-classification");
+const { buildFilteredClassificationFields, buildPendingClassificationFields } = require("../lib/event-classification");
 const { eventTitleLocationDedupKey, isEventUnexpired } = require("../lib/event-content-dedup");
-const { matchLowSocialEvent } = require("../lib/event-low-social-filter");
+const { intakeFilterReason } = require("../lib/event-low-social-filter");
 const { appendParticipationToBody } = require("../lib/event-participation");
 const { composeScrapedEventImage } = require("../lib/compose-event-images-batch");
 const {
@@ -131,8 +131,9 @@ async function scrapeCity(city, cityOID, options, foreignKeys) {
     kept: 0,
     skippedWindow: 0,
     skippedOther: 0,
-    skippedLowSocial: 0,
+    filtered: 0,
     skippedSameTitle: 0,
+    skippedExisting: 0,
     detailFailed: 0,
     composeOk: 0,
     composeFail: 0,
@@ -168,17 +169,21 @@ async function scrapeCity(city, cityOID, options, foreignKeys) {
       else summary.skippedOther += 1;
       continue;
     }
+    if (options.existingEventUids?.has(`motianlun:${mapped.event.id}`)) {
+      summary.skippedExisting += 1;
+      continue;
+    }
     const event = {
       ...mapped.event,
       ...buildPendingClassificationFields(options.showCategory.label),
       body_source: "motianlun_source",
     };
     event.body = buildBody(event);
-    const lowSocial = matchLowSocialEvent(event);
-    if (lowSocial) {
-      summary.skippedLowSocial += 1;
-      console.log(`  跳过（${lowSocial.reason}）${event.title}`);
-      continue;
+    const filterReason = intakeFilterReason(event);
+    if (filterReason) {
+      Object.assign(event, buildFilteredClassificationFields(filterReason, options.showCategory.label));
+      summary.filtered += 1;
+      console.log(`  过滤（${filterReason}）${event.title}`);
     }
     const sameKey = eventTitleLocationDedupKey(event);
     if (sameKey && foreignKeys.has(sameKey)) {
@@ -215,6 +220,7 @@ async function main() {
   const options = parseArgs(process.argv);
   const cityIndex = await fetchCityIndex();
   const db = openDatabase(options.dbPath);
+  options.existingEventUids = new Set(db.prepare("SELECT event_uid FROM events WHERE source = 'motianlun'").all().map((row) => row.event_uid));
   const foreignKeys = loadForeignTitleLocationKeys(db);
   const summaries = [];
 
@@ -238,7 +244,7 @@ async function main() {
         result.summary.label = showCategory.label;
         summaries.push(result.summary);
         events.push(...result.events);
-        console.log(`  ${showCategory.label} 列表 ${result.summary.listed} · 一个月内留下 ${result.summary.kept} · 窗口外 ${result.summary.skippedWindow} · 其他跳过 ${result.summary.skippedOther} · 规则丢弃 ${result.summary.skippedLowSocial} · 同名跳过 ${result.summary.skippedSameTitle}`);
+        console.log(`  ${showCategory.label} 列表 ${result.summary.listed} · 一个月内留下 ${result.summary.kept} · 窗口外 ${result.summary.skippedWindow} · 其他跳过 ${result.summary.skippedOther} · 过滤 ${result.summary.filtered} · 同名跳过 ${result.summary.skippedSameTitle} · 已抓跳过 ${result.summary.skippedExisting}`);
         if (options.dryRun) {
           for (const line of result.summary.samples) console.log(`  · ${line}`);
         }

@@ -37,6 +37,8 @@
 
 `labeledBy` 可选，仅作审计记录；`labeledAt` 必填。
 
+若发布者确实把不同海报排入相同宽度或相同外框，不能为了躲过校验而给坐标加抖动。逐页读图后，可在 meta 中另写 `sourceFrameReview`：`method=agent_visual_per_slide`、说明原帖等框事实的 `reason`，以及每个有框 slot 的 `slide`、完整 `posterBox`、`reviewedAt`、独立读图 `reason`。必须覆盖全部有框活动，且每场来自不同 slide、坐标与最终标注完全一致；不完整记录仍拒绝 extract。同页多活动共用框仍不允许。该记录仅用于消除原帖等框版式的误报，不能代替读图、标框和成品抽查。
+
 `extract` 会校验 meta + 拒绝模板坐标（见 `lib/xhs-vision-poster-guard.js`）。
 
 ---

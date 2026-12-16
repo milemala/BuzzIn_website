@@ -1,0 +1,14 @@
+{
+  "name": "buzzinmap-website",
+  "private": true,
+  "description": "Zup! 官网 + 本地审核台 / AI 建档 Demo",
+  "scripts": {
+    "start": "node scripts/start-local-services.js",
+    "start:review": "npm --prefix zup-event-crawl start",
+    "start:profile": "npm --prefix demo/profile-proxy start"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.1",
+    "three": "^0.160.0"
+  }
+}

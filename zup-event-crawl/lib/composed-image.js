@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { writeImageAtomically } = require("./local-image-file");
 
 const COMPOSED_HOST = "zup-event-crawl.local";
 
@@ -37,13 +38,13 @@ function saveComposedImage(eventUid, buffer, rootDir) {
   const composedDir = getComposedImageDir(rootDir);
   fs.mkdirSync(composedDir, { recursive: true });
   const filePath = getComposedImagePath(eventUid, rootDir);
-  fs.writeFileSync(filePath, buffer);
+  writeImageAtomically(filePath, buffer);
 
   const composedUrl = buildComposedImageUrl(eventUid);
   const cacheDir = path.join(rootDir || path.join(__dirname, ".."), "data", "image-cache");
   fs.mkdirSync(cacheDir, { recursive: true });
   const cachePath = path.join(cacheDir, `${crypto.createHash("sha1").update(composedUrl).digest("hex")}.jpg`);
-  fs.writeFileSync(cachePath, buffer);
+  writeImageAtomically(cachePath, buffer);
 
   return { composedUrl, filePath, cachePath };
 }

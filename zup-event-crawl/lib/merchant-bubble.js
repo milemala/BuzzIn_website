@@ -1,6 +1,8 @@
 "use strict";
 
 const crypto = require("crypto");
+const { retryLocal, transaction, delivery } = require("./merchant-bubble-progress");
+const { ensureMerchantImGroup, uniquePendingShops } = require("./zup-merchant-im");
 const fs = require("fs");
 const { BuzzAdminClient, buildBuzzPayload } = require("./buzz-now-import");
 const { getComposedImagePath, parseComposedEventUid } = require("./composed-image");
@@ -1064,7 +1066,8 @@ async function verifyActiveBubblesRemotely(db, client, merchants, buzzEnv, optio
           clearMerchantBubbleLocal(db, current.merchant_uid, buzzEnv);
         }
       } catch {
-        // 查询失败时不清理本地，避免网络抖动误删
+        // 定时发布无法核实有效期时先跳过，避免同一商户重复发布。
+        if (options.useZupIm) activeUids.add(current.merchant_uid);
       }
     }
   }
@@ -1080,7 +1083,7 @@ async function loadActiveBubbleMerchantUids(db, options = {}) {
   if (!options.refresh && cached && Date.now() - cached.at < ACTIVE_BUBBLE_CACHE_MS) {
     return new Set(cached.uids);
   }
-  const merchants = listImportedMerchants(db, importListOptions(options));
+  const merchants = await retryLocal(() => listImportedMerchants(db, importListOptions(options)));
   const withBubble = merchants.filter((item) => String(item.bubble_now_id || "").trim());
   const activeUids = new Set();
   if (!withBubble.length) {
@@ -1177,8 +1180,12 @@ async function listBubbleMerchantsInBucket(db, city, slotIndex, options = {}) {
 }
 
 async function listMerchantsToPublish(db, options = {}) {
-  const merchants = listImportedMerchants(db, importListOptions(options));
+  const merchants = await retryLocal(() => listImportedMerchants(db, importListOptions(options)));
   if (!merchants.length) return merchants;
+  if (options.useZupIm) {
+    const active = await loadActiveBubbleMerchantUids(db, { ...options, refresh: true });
+    return uniquePendingShops(merchants, active);
+  }
   const activeUids = await loadActiveBubbleMerchantUids(db, options);
   return merchants.filter((item) => !activeUids.has(item.merchant_uid));
 }
@@ -1757,7 +1764,7 @@ async function publishMerchantBubble(db, merchantUid, options = {}) {
   const buzzEnv = resolveBuzzEnv(options);
   applyPublishSchedule(options);
   attachTitlePicker(db, options);
-  const merchant = merchantInEnv(db, merchantUid, options);
+  const merchant = await retryLocal(() => merchantInEnv(db, merchantUid, options));
   if (!merchant) {
     return { ok: false, merchant_uid: merchantUid, buzz_env: buzzEnv, error: "商户不存在" };
   }
@@ -1793,7 +1800,7 @@ async function publishMerchantBubble(db, merchantUid, options = {}) {
 
   try {
     options.merchant_types = await ensureMerchantTypes({ ...options, buzz_env: buzzEnv, client });
-    const current = merchantInEnv(db, merchantUid, options) || merchant;
+    const current = await retryLocal(() => merchantInEnv(db, merchantUid, options)) || merchant;
     if (await merchantHasActiveBubble(current, { ...options, client })) {
       return {
         ok: true,
@@ -1807,14 +1814,26 @@ async function publishMerchantBubble(db, merchantUid, options = {}) {
       };
     }
     const merchantForPublish = current;
-    const record = buildBubbleRecord(merchantForPublish, { ...options, publish_user_id: publishUserId });
+    const record = await retryLocal(() =>
+      buildBubbleRecord(merchantForPublish, { ...options, publish_user_id: publishUserId }));
     let groupCreated = false;
     let groupOwnerTransferred = false;
     let groupOwnerId = String(merchantForPublish.bubble_group_owner_id || "").trim();
 
     if (groupMode === "use_merchant") {
       let groupId = String(merchantForPublish.buzz_group_id || "").trim();
-      if (!groupId) {
+      if (buzzEnv === "prod" && (options.useZupIm || groupId.startsWith("g_"))) {
+        const group = await ensureMerchantImGroup(merchantForPublish, publishUserId,
+          merchantGroupDisplayName(merchantForPublish));
+        groupId = group.id;
+        groupCreated = group.created;
+        groupOwnerId = publishUserId;
+        if (groupCreated) {
+          await transaction(db, () => markMerchantBubbleResult(db, merchantUid, {
+            buzz_group_id: groupId, bubble_group_owner_id: groupOwnerId,
+          }, buzzEnv));
+        }
+      } else if (!groupId) {
         const created = await createMerchantGroup(db, merchantUid, {
           ...options,
           publish_user_id: publishUserId,
@@ -1852,11 +1871,16 @@ async function publishMerchantBubble(db, merchantUid, options = {}) {
     if (mediaResult.medias.length) payload.now_medias = mediaResult.medias;
     payload.enroll_hidden = 1;
 
+    const checkpoint = options.deliveryDay && options.useZupIm && buzzEnv === "prod"
+      ? delivery(db, options.deliveryDay, current.buzz_merchant_id) : null;
+    const prior = await checkpoint?.claim();
+    if (prior) return { ok: true, skipped: true, merchant_uid: merchantUid, name: merchant.name, now_id: prior };
     let nowId = "";
     try {
       nowId = await client.createNow(payload);
     } catch (error) {
-      if (!mediaResult.reused) throw error;
+      // Never repeat a live create after a timeout or an unrelated business error.
+      if (!mediaResult.reused || (options.useZupIm && !/素材|媒体|图片|media/i.test(error.message))) throw error;
       mediaResult = await resolveBubbleMedias(client, record.images || [], merchantForPublish, {
         forceUpload: true,
       });
@@ -1878,7 +1902,8 @@ async function publishMerchantBubble(db, merchantUid, options = {}) {
     }
 
     invalidateActiveBubbleCache(buzzEnv);
-    const updated = markMerchantBubbleResult(db, merchantUid, bubblePatch, buzzEnv);
+    const save = () => markMerchantBubbleResult(db, merchantUid, bubblePatch, buzzEnv);
+    const updated = checkpoint ? await checkpoint.commit(nowId, save) : await transaction(db, save);
 
     return {
       ok: true,
@@ -1938,7 +1963,12 @@ async function batchPublishMerchantBubbles(db, options = {}) {
         state: await getMerchantBubbleState(db, fullStateOptions(options)),
       };
     }
-    const result = await publishMerchantBubble(db, merchant.merchant_uid, options);
+    let result;
+    try {
+      result = await publishMerchantBubble(db, merchant.merchant_uid, options);
+    } catch (error) {
+      result = { ok: false, merchant_uid: merchant.merchant_uid, name: merchant.name, error: error.message };
+    }
     results.push(result);
     if (result.ok) ok += 1;
     else fail += 1;

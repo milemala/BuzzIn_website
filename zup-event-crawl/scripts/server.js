@@ -6,6 +6,8 @@ const crypto = require("crypto");
 const path = require("path");
 const url = require("url");
 const zlib = require("zlib");
+const { applyReviewPolicy, saveManualClassification } = require("../lib/event-review-policy");
+const { parseDoubanEventTime } = require("../lib/douban-detail");
 const {
   applyDefaultImportPrepToActiveEvents,
   applyEventClassification,
@@ -418,6 +420,28 @@ function ensureDatabaseSeeded() {
   databaseSeededChecked = true;
 }
 
+// 过滤留档常未做时间校正；列表时间可能只显示首场及“…”。
+// 只给审核台提供末场提示，不改活动时间、审核状态或推送字段。
+let filteredEndCache = new Map();
+function attachFilteredEndDates(events) {
+  const next = new Map();
+  for (const event of events) {
+    if (event.classification_source !== "filtered" || event.source !== "douban" || event.endDate) continue;
+    const uid = event.eventUid;
+    let cached = filteredEndCache.get(uid);
+    if (!cached || !event.updated_at || cached.updated !== event.updated_at) {
+      const html = getEventDetail(db, uid)?.rawDetailHtml || "";
+      // 解析器在没有结束时间时会回退到开始时间，不能据此判过期。
+      const end = /itemprop="endDate"\s+datetime="[^"]+"/.test(html)
+        ? parseDoubanEventTime(html)?.endDate : "";
+      cached = { updated: event.updated_at, end };
+    }
+    next.set(uid, cached);
+    if (cached.end) event.filteredEndDate = cached.end;
+  }
+  filteredEndCache = next;
+}
+
 async function handleApi(req, res, pathname) {
   ensureDatabaseSeeded();
 
@@ -449,7 +473,10 @@ async function handleApi(req, res, pathname) {
 
   if (req.method === "GET" && pathname === "/api/events") {
     const buzzEnv = parseBuzzEnvFromRequest(req);
-    sendJson(res, 200, getEventsPayload(db, { buzz_env: buzzEnv }));
+    const payload = getEventsPayload(db, { buzz_env: buzzEnv });
+    attachFilteredEndDates(payload.events);
+    applyReviewPolicy(db, payload);
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -733,12 +760,14 @@ async function handleApi(req, res, pathname) {
       const eventUid = decodeURIComponent(eventClassificationMatch[1]);
       const body = JSON.parse((await readBody(req)) || "{}");
       const suggestedRaw = body.suggested;
+      const filtered = body.filtered === true || body.filtered === 1 || body.filtered === "true" || body.label === "filtered";
       const decision = {
         category: body.category,
-        suggested: suggestedRaw === true || suggestedRaw === 1 || suggestedRaw === "true",
+        suggested: filtered ? false : (suggestedRaw === true || suggestedRaw === 1 || suggestedRaw === "true"),
+        filtered,
         reason: String(body.reason || "").trim() || "审核台手动分类",
       };
-      const updated = applyEventClassification(db, eventUid, decision);
+      const updated = saveManualClassification(db, eventUid, () => applyEventClassification(db, eventUid, decision));
       sendJson(res, 200, { ok: true, event: updated });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: error.message });

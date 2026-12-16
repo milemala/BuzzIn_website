@@ -7,6 +7,7 @@
  *   node scripts/export-events-for-body.js --city=深圳
  *   node scripts/export-events-for-body.js --city=深圳 --refresh
  */
+const { workbenchFilterSql } = require("../lib/event-review-policy");
 const fs = require("fs");
 const path = require("path");
 const { openDatabase } = require("../lib/review-db");
@@ -49,6 +50,7 @@ function main() {
         e.body_source, e.raw_detail_text, e.douban_event_type
       FROM events e
       WHERE e.source = 'douban' AND e.city = ?
+        AND ${workbenchFilterSql()}
     `;
     const params = [options.city];
     if (!options.refresh) {

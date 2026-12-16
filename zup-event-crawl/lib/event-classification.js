@@ -22,6 +22,7 @@ const CLASSIFICATION_PENDING_CATEGORY = "待分类";
 const CLASSIFICATION_PENDING_REASON = "待 Agent 判断是否符合线下交友娱乐";
 const CLASSIFICATION_SOURCE_PENDING = "pending";
 const CLASSIFICATION_SOURCE_AGENT = "agent";
+const CLASSIFICATION_SOURCE_FILTERED = "filtered";
 
 /** 旧分类名 → 新分类名（兼容历史 decisions.json） */
 const LEGACY_CATEGORY_MAP = Object.freeze({
@@ -52,8 +53,12 @@ function isAgentClassified(event) {
   return String(event?.classification_source || "").trim() === CLASSIFICATION_SOURCE_AGENT;
 }
 
+function isFilteredClassification(event) {
+  return String(event?.classification_source || "").trim() === CLASSIFICATION_SOURCE_FILTERED;
+}
+
 function isClassificationPending(event) {
-  if (isAgentClassified(event)) return false;
+  if (isAgentClassified(event) || isFilteredClassification(event)) return false;
   return String(event?.category || "").trim() === CLASSIFICATION_PENDING_CATEGORY
     || String(event?.classification_source || CLASSIFICATION_SOURCE_PENDING).trim() === CLASSIFICATION_SOURCE_PENDING;
 }
@@ -66,6 +71,17 @@ function buildPendingClassificationFields(doubanEventType = "") {
     reviewReason: CLASSIFICATION_PENDING_REASON,
     douban_event_type: String(doubanEventType || "").trim(),
     classification_source: CLASSIFICATION_SOURCE_PENDING,
+  };
+}
+
+function buildFilteredClassificationFields(reason, doubanEventType = "") {
+  return {
+    category: "其他",
+    suggested: false,
+    score: 28,
+    reviewReason: String(reason || "不适合结伴").trim(),
+    douban_event_type: String(doubanEventType || "").trim(),
+    classification_source: CLASSIFICATION_SOURCE_FILTERED,
   };
 }
 
@@ -332,13 +348,16 @@ module.exports = {
   CLASSIFICATION_PENDING_CATEGORY,
   CLASSIFICATION_PENDING_REASON,
   CLASSIFICATION_SOURCE_AGENT,
+  CLASSIFICATION_SOURCE_FILTERED,
   CLASSIFICATION_SOURCE_PENDING,
   EVENT_CATEGORIES,
+  buildFilteredClassificationFields,
   buildPendingClassificationFields,
   buildCategoryHaystack,
   inferCategory,
   isAgentClassified,
   isClassificationPending,
+  isFilteredClassification,
   normalizeCategory,
   scoreFromSuggestion,
   validateClassificationDecision,

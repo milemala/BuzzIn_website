@@ -164,7 +164,7 @@ function poiFromEventRow(event) {
 
 function learnPoiFromApprovedEvent(db, eventUid, eventRow = null) {
   const event = eventRow || db.prepare("SELECT * FROM events WHERE event_uid = ?").get(eventUid);
-  if (!event) return null;
+  if (!event || event.poi_match_source === "agent_anchor") return null;
   if (getEventReviewStatus(db, eventUid) !== "approved") return null;
 
   const poi = poiFromEventRow(event);

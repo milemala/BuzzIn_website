@@ -255,6 +255,12 @@ function startPublishBatchJob(db, options = {}) {
       completeJob(job, report);
     } catch (error) {
       failJob(job, error);
+    } finally {
+      try {
+        await options.onScheduleFinished?.(job);
+      } catch (error) {
+        console.error("记录商户定时发布结果失败", error.message);
+      }
     }
   });
   return job.id;

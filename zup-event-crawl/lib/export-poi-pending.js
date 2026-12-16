@@ -1,5 +1,6 @@
 "use strict";
 
+const { workbenchFilterSql } = require("./event-review-policy");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -56,6 +57,7 @@ function exportPoiPending(db, options) {
     FROM events e
     LEFT JOIN review_decisions r ON r.event_uid = e.event_uid
     WHERE e.source = ? AND e.city = ?
+      AND ${workbenchFilterSql()}
   `;
   const params = [source, city];
 
@@ -140,6 +142,7 @@ function exportPoiPending(db, options) {
     db: dbPath,
     refresh: Boolean(options.refresh),
     export_mode: exportMode,
+    poi_guidance: "逐组查真实场馆、同楼或园区入口、同门牌或可核实街段。近似点用 poi_match_source=agent_anchor，reason 记录粒度、原地点和依据，不进精确映射；无法核对再留人工。",
     pending_only: pendingOnly,
     new_import_only: newImportOnly,
     last_import_new_uids: newImportOnly ? lastImportNewUids.length : undefined,

@@ -201,6 +201,7 @@
     .chip.classify-pending{background:#fff4df;color:#9a7200}
     .chip.classify-ok{background:#e7f5ec;color:#197549}
     .chip.classify-blocked{background:#fde8e4;color:#ad382c}
+    .chip.classify-filtered{background:#e7eef8;color:#2f4f86}
     .poi-hit-inline{color:#197549}
     .poi-missing-inline{color:#ad382c}
     .import-merchant-hit{color:#197549}
@@ -387,7 +388,7 @@
     let importFailures = [];
     let reviewBusy = false;
     const BATCH_REVIEW_STATUS_FILTERS = new Set([
-      "pending", "pending_incomplete", "no_poi", "poi_doubtful", "rule-blocked",
+      "pending", "pending_incomplete", "no_poi", "poi_doubtful", "rule-blocked", "filtered",
       "start_over_1w", "start_over_2w", "start_over_3w", "start_over_4w",
     ]);
     const BATCH_ACTION_FILTERS = new Set([
@@ -400,6 +401,7 @@
       no_poi: "未匹配 POI",
       poi_doubtful: "POI 存疑",
       "rule-blocked": "挡下待处理",
+      filtered: "过滤",
       start_over_1w: "1周以后才开始",
       start_over_2w: "2周以后才开始",
       start_over_3w: "3周以后才开始",
@@ -424,6 +426,7 @@
       no_poi: ["approve", "reject"],
       poi_doubtful: ["approve", "reject"],
       "rule-blocked": ["approve", "reject"],
+      filtered: ["approve", "reject"],
       start_over_1w: ["approve", "reject", "import", "deleteBuzz"],
       start_over_2w: ["approve", "reject", "import", "deleteBuzz"],
       start_over_3w: ["approve", "reject", "import", "deleteBuzz"],
@@ -448,7 +451,7 @@
     let filterMetrics = null;
 
     const STATUS_FILTER_KEYS = [
-      "all", "classification-pending", "rule-blocked",
+      "all", "classification-pending", "rule-blocked", "filtered",
       "approved", "rejected", "pending", "pending_incomplete", "import_ready", "no_poi", "poi_doubtful", "expired",
       "imported_not_expired",
       "start_over_1w", "start_over_2w", "start_over_3w", "start_over_4w", "expire_over_2w", "expire_over_1m", "expire_over_2m",
@@ -489,8 +492,12 @@
       return String(event.classification_source || "") === "agent";
     }
 
+    function isFiltered(event) {
+      return String(event.classification_source || "") === "filtered";
+    }
+
     function isClassificationPending(event) {
-      if (isAgentClassified(event)) return false;
+      if (isAgentClassified(event) || isFiltered(event)) return false;
       return String(event.category || "") === "待分类"
         || String(event.classification_source || "pending") === "pending";
     }
@@ -504,6 +511,12 @@
     }
 
     function renderClassificationChip(event) {
+      if (event.auto_hold_paused && getStatus(event) === "pending") {
+        return `<span class="chip classify-pending">规则暂停 · 待人工审核</span>`;
+      }
+      if (isFiltered(event)) {
+        return `<span class="chip classify-filtered">过滤</span>`;
+      }
       if (isClassificationPending(event)) {
         return `<span class="chip classify-pending">待分类</span>`;
       }
@@ -527,16 +540,17 @@
       return getEventCategories().includes(cat) ? cat : "";
     }
 
-    function classificationSuggestedValue(event) {
-      if (isClassificationPending(event)) return "true";
-      return event.suggested === true || event.suggested === 1 ? "true" : "false";
+    function classificationLabelValue(event) {
+      if (isFiltered(event)) return "filtered";
+      if (isClassificationPending(event)) return "suggested";
+      return isSuggested(event) ? "suggested" : "blocked";
     }
 
     function renderClassificationBlock(event) {
       const uid = event.eventUid || event.event_uid || event.id;
       const categories = getEventCategories();
       const currentCategory = normalizeEventCategoryForSelect(event);
-      const suggestedVal = classificationSuggestedValue(event);
+      const suggestedVal = classificationLabelValue(event);
       const reason = String(event.reviewReason || event.review_reason || "").trim();
       const placeholder = `<option value="" disabled ${currentCategory ? "" : "selected"}>选择类型</option>`;
       const categoryOptions = categories.map((cat) => `
@@ -555,8 +569,9 @@
             <div class="import-field">
               <label for="class-sug-${escapeHtml(uid)}">判定</label>
               <select id="class-sug-${escapeHtml(uid)}" data-classification-field="suggested" data-classification-initial="${suggestedVal}">
-                <option value="true" ${suggestedVal === "true" ? "selected" : ""}>推荐</option>
-                <option value="false" ${suggestedVal === "false" ? "selected" : ""}>挡下</option>
+                <option value="suggested" ${suggestedVal === "suggested" ? "selected" : ""}>推荐</option>
+                <option value="blocked" ${suggestedVal === "blocked" ? "selected" : ""}>挡下</option>
+                <option value="filtered" ${suggestedVal === "filtered" ? "selected" : ""}>过滤</option>
               </select>
             </div>
             <div class="import-field classification-reason">
@@ -596,7 +611,10 @@
       if (!categoryField || !suggestedField || !reasonField) return null;
 
       const category = String(categoryField.value || "").trim();
-      const suggested = suggestedField.value === "true";
+      const label = suggestedField.value === "filtered"
+        ? "filtered"
+        : (suggestedField.value === "blocked" ? "blocked" : "suggested");
+      const suggested = label === "suggested";
       const reason = String(reasonField.value || "").trim() || "审核台手动分类";
       if (!category) {
         const message = "请先选择活动类型";
@@ -613,7 +631,7 @@
         const response = await fetch(`/api/events/${encodeURIComponent(uid)}/classification`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ category, suggested, reason }),
+          body: JSON.stringify({ category, suggested, filtered: label === "filtered", reason }),
         });
         let data = {};
         try {
@@ -630,7 +648,7 @@
         }
         upsertEvent(data.event);
         categoryField.dataset.classificationInitial = category;
-        suggestedField.dataset.classificationInitial = suggested ? "true" : "false";
+        suggestedField.dataset.classificationInitial = label;
         reasonField.dataset.classificationInitial = reason;
         setClassificationStatus(card, "分类已保存", "ok");
         setSaveState("分类已保存", "ok");
@@ -765,6 +783,7 @@
     }
 
     function isImportReady(event) {
+      if (event.review_time_unconfirmed && (!event.startDate || !event.endDate)) return false;
       if (!effectivePublishUserId(event)) return false;
       if (![1, 2, 3].includes(effectiveNowType(event))) return false;
       if (!String(event.title || "").trim()) return false;
@@ -782,6 +801,7 @@
       if (!isImportReady(event)) return false;
       if (event.poi_doubtful) return false;
       if (isRuleBlockedUnprocessed(event)) return false;
+      if (isFiltered(event)) return false;
       return true;
     }
 
@@ -792,6 +812,7 @@
       if (isReviewPendingReady(event)) return false;
       if (isClassificationPending(event)) return false;
       if (isRuleBlockedUnprocessed(event)) return false;
+      if (isFiltered(event)) return false;
       if (event.poi_doubtful) return false;
       if (hasNoPoi(event)) return false;
       return true;
@@ -800,6 +821,7 @@
     function reviewPendingIncompleteReason(event) {
       if (!isReviewPendingIncomplete(event)) return "";
       const issues = [];
+      if (event.review_time_unconfirmed) issues.push("活动时间待核");
       if (!event.start_at) issues.push("缺开始时间");
       if (!event.expired_at) issues.push("缺过期时间");
       const poiCoords = resolvePoiCoordinates(event);
@@ -817,6 +839,7 @@
       if (!isImportReady(event)) return "字段未齐或未匹配 POI，不计入待定";
       if (event.poi_doubtful) return "POI 存疑，不计入待定";
       if (isRuleBlockedUnprocessed(event)) return "挡下待处理，不计入待定";
+      if (isFiltered(event)) return "已过滤，不计入待定";
       return "不计入待定";
     }
 
@@ -854,11 +877,12 @@
         start_at: event.start_at || "",
         expired_at: event.expired_at || "",
       };
-      if (event.now_merchant_id) record.now_merchant_id = event.now_merchant_id;
+      if (event.now_merchant_id && event.poi_match_source !== "agent_anchor") record.now_merchant_id = event.now_merchant_id;
       return record;
     }
 
     function renderMerchantInfo(event) {
+      if (event.poi_match_source === "agent_anchor") return "";
       if (!event.location_poi_id) return "";
       if (event.now_merchant_id) {
         const name = event.now_merchant_name || "已认证商户";
@@ -943,7 +967,16 @@
 
     function upsertEvent(updated) {
       const idx = payload.events.findIndex((item) => (item.eventUid || item.event_uid) === (updated.eventUid || updated.event_uid));
-      if (idx >= 0) payload.events[idx] = { ...payload.events[idx], ...updated };
+      if (idx >= 0) {
+        const merged = { ...payload.events[idx], ...updated };
+        // POI/body edits return raw saved fields; retain the review projection until explicit reclassification.
+        if (merged.auto_hold_paused) {
+          merged.suggested = true;
+          merged.classification_source = "agent";
+          if (merged.startDate && merged.endDate) merged.review_time_unconfirmed = false;
+        }
+        payload.events[idx] = merged;
+      }
       rebuildEventIndex();
     }
 
@@ -2349,8 +2382,30 @@
       `;
     }
 
+    // 只用于「过滤」。有精确结束时间就按时刻判断；只有日期则保留到北京时间当日结束。
+    function filteredEventEnded(event) {
+      const raw = String(event.endDate || event.filteredEndDate || event.original_expired_at || "").trim();
+      if (!raw) return false;
+      const local = raw.replace(" ", "T");
+      const timestamp = /^\d{4}-\d{2}-\d{2}$/.test(local)
+        ? local + "T23:59:59.999+08:00"
+        : /(?:Z|[+-]\d{2}:?\d{2})$/i.test(local) ? local : local + "+08:00";
+      const end = Date.parse(timestamp);
+      return Number.isFinite(end) && end < Date.now();
+    }
+
     function matchesStatusFilter(event, filter) {
       if (filter === "all") return true;
+      if (filter === "filtered") {
+        return isFiltered(event) && getStatus(event) === "pending" && !filteredEventEnded(event);
+      }
+      if (isFiltered(event)) {
+        const filteredStatus = getStatus(event);
+        if (filter === "approved" || filter === "rejected") return filteredStatus === filter;
+        if (filter === "expired") return isExpired(event);
+        if (filter === "imported_not_expired") return isImportedNotExpired(event);
+        return false;
+      }
       const status = getStatus(event);
       if (filter === "import_ready") return isPendingImportEvent(event);
       if (filter === "classification-pending") {
@@ -2508,6 +2563,7 @@
         { key: "all", label: "全部" },
         { key: "classification-pending", label: "待分类" },
         { key: "rule-blocked", label: "挡下待处理" },
+        { key: "filtered", label: "过滤" },
         { key: "approved", label: "已通过" },
         { key: "rejected", label: "已拒绝" },
         { key: "pending", label: "待定" },
@@ -2666,7 +2722,9 @@
       if (!events.length) {
         const emptyHint = statusFilter === "rule-blocked"
           ? "规则挡下的待处理项已清空，或当前筛选下没有未处理的挡下活动"
-          : "当前筛选下没有活动";
+          : statusFilter === "filtered"
+            ? "当前筛选下没有过滤活动"
+            : "当前筛选下没有活动";
         listEl.innerHTML = `<div class="empty">${emptyHint}</div>`;
         return;
       }
@@ -2697,8 +2755,10 @@
                 <span class="chip">${escapeHtml(event.district || event.city)}</span>
                 ${renderClassificationChip(event)}
                 <span class="chip">来源#${escapeHtml(event.sourcePosition || "-")}</span>
-                <span class="import-ready-tag ${ready ? "" : "no"}">${ready ? "可推送" : "未齐"}</span>
-                ${event.location_poi_id
+                <span class="import-ready-tag ${ready ? "" : "no"}">${ready ? (event.auto_hold_paused && status === "pending" ? "待审" : "可推送") : "未齐"}</span>
+                ${event.poi_match_source === "agent_anchor"
+    ? `<span class="chip classify-pending">近似定位</span>`
+    : event.location_poi_id
     ? `<span class="chip poi-hit">POI 已匹配</span>`
     : `<span class="chip poi-miss">未匹配 POI</span>`}
                 ${event.poi_doubtful ? `<span class="chip poi-doubt">POI 存疑</span>` : ""}
@@ -2707,6 +2767,8 @@
                 <div>时间：${escapeHtml(event.timeText)}</div>
                 <div>地点：${escapeHtml(event.location)}</div>
                 ${renderPoiSummary(event)}
+                ${event.poi_match_source === "agent_anchor" ? `<div class="reason">${escapeHtml(event.poi_agent_reason || "同址近似定位，详见活动原地址")}</div>` : ""}
+                ${event.review_time_unconfirmed ? '<div class="reason">活动时间待核，不代表仍可参加</div>' : ""}
                 <div>费用：${escapeHtml(event.fee || "待确认")}</div>
                 <div>发起：${escapeHtml(event.owner || "未知")}</div>
               </div>
@@ -2718,7 +2780,7 @@
                 <textarea id="body-${escapeHtml(uid)}" data-import-field="body" data-body-initial="${escapeHtml(event.body || "")}" rows="4" maxlength="500" placeholder="填写活动介绍，失焦或点保存">${escapeHtml(event.body || "")}</textarea>
                 <div class="body-meta">最多 500 字 · 失焦或点「保存简介」</div>
               </div>
-              <div class="reason">${escapeHtml(event.reviewReason)}</div>
+              <div class="reason">${event.auto_hold_paused ? "原判（本次不拦截）：" : ""}${escapeHtml(event.reviewReason)}</div>
               ${renderClassificationBlock(event)}
               <div class="import-block">
                 <h3>推送 Zup 准备</h3>

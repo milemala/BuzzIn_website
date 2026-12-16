@@ -16,7 +16,8 @@ const {
   resolveStartAt,
 } = require("./event-import-ready");
 const { enrichEventBody } = require("./event-participation");
-const { matchLowSocialEvent } = require("./event-low-social-filter");
+const { intakeFilterReason } = require("./event-low-social-filter");
+const { buildFilteredClassificationFields } = require("./event-classification");
 const { buildDateWindowFromEvents, resolveEventDates } = require("./event-dates");
 const {
   buildPoiKeyword,
@@ -108,6 +109,7 @@ function migrateEventImportColumns(db) {
 function openDatabase(dbPath) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA busy_timeout = 30000");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA journal_mode = WAL");
   ensureSchema(db);
@@ -285,7 +287,7 @@ function agentKeywordDroppedBuildingDetail(agentKeyword, locationTerm) {
 
 /** 活动 POI 存疑只认 Agent 写入的 poi_agent_doubtful，不再叠加 JS 地址校验 */
 function resolveEventPoiDisplayFlags(event) {
-  if (!event?.location_poi_id || event?.poi_match_source !== "agent") {
+  if (!event?.location_poi_id || !["agent", "agent_anchor"].includes(event?.poi_match_source)) {
     return { doubtful: false, score: null, reasons: [] };
   }
   const reason = String(event.poi_agent_reason || "").trim();
@@ -357,6 +359,13 @@ function applyEventPoiSelection(db, eventUid, poi, options = {}) {
   }
 
   const poiId = String(poi?.poi_id || "").trim();
+  const matchSource = String(options.matchSource || "").trim();
+  if (matchSource === "agent_anchor" && (!poiId || !poi.title || !String(options.agentReason || "").trim()
+      || !Number.isFinite(poi.latitude) || !Number.isFinite(poi.longitude)
+      || Math.abs(poi.latitude) > 90 || Math.abs(poi.longitude) > 180
+      || (poi.latitude === 0 && poi.longitude === 0))) {
+    throw new Error("近似定位须记录真实 POI、坐标和匹配依据");
+  }
   const conflict = poiId
     ? findTitlePoiUnexpiredConflict(db, eventUid, event.city, event.title, poiId)
     : null;
@@ -374,10 +383,10 @@ function applyEventPoiSelection(db, eventUid, poi, options = {}) {
     };
   }
 
-  const matchSource = String(options.matchSource || "").trim();
-  const agentDoubtful = matchSource === "agent" ? (options.agentDoubtful ? 1 : 0) : 0;
-  const agentReason = matchSource === "agent" ? String(options.agentReason || "").trim() : "";
-  const agentSearchKeyword = matchSource === "agent"
+  const byAgent = matchSource === "agent" || matchSource === "agent_anchor";
+  const agentDoubtful = byAgent ? (options.agentDoubtful ? 1 : 0) : 0;
+  const agentReason = byAgent ? String(options.agentReason || "").trim() : "";
+  const agentSearchKeyword = byAgent
     ? String(options.agentSearchKeyword || "").trim()
     : "";
 
@@ -444,6 +453,7 @@ async function syncEventMerchantByPoi(db, eventUid, options = {}) {
   if (!event) {
     throw new Error(`活动不存在: ${eventUid}`);
   }
+  if (event.poi_match_source === "agent_anchor") return event;
   const poiId = String(event.location_poi_id || "").trim();
   if (!poiId) {
     updateEventMerchantInfoForEnv(db, eventUid, buzzEnv, { now_merchant_id: "", now_merchant_name: "" });
@@ -713,7 +723,7 @@ function applyDefaultImportPrepToActiveEvents(db) {
 
 async function resolveMerchantLookupForEvents(db, events, options = {}) {
   const { buildPoiMerchantIdMap, createMerchantIdResolver } = require("./buzz-merchant-poi");
-  const poiIds = events.map((event) => event.location_poi_id);
+  const poiIds = events.filter(event => event.poi_match_source !== "agent_anchor").map(event => event.location_poi_id);
   let poiMap = new Map();
   if (options.skipMerchantLookup !== true) {
     try {
@@ -849,7 +859,7 @@ function importPayload(db, payload, options = {}) {
       district = excluded.district,
       title = excluded.title,
       category = CASE
-        WHEN events.classification_source = 'agent' THEN events.category
+        WHEN events.classification_source IN ('agent', 'filtered') THEN events.category
         ELSE excluded.category
       END,
       start_date = CASE
@@ -882,15 +892,15 @@ function importPayload(db, payload, options = {}) {
       END,
       original_link = excluded.original_link,
       score = CASE
-        WHEN events.classification_source = 'agent' THEN events.score
+        WHEN events.classification_source IN ('agent', 'filtered') THEN events.score
         ELSE excluded.score
       END,
       suggested = CASE
-        WHEN events.classification_source = 'agent' THEN events.suggested
+        WHEN events.classification_source IN ('agent', 'filtered') THEN events.suggested
         ELSE excluded.suggested
       END,
       review_reason = CASE
-        WHEN events.classification_source = 'agent' THEN events.review_reason
+        WHEN events.classification_source IN ('agent', 'filtered') THEN events.review_reason
         ELSE excluded.review_reason
       END,
       douban_event_type = CASE
@@ -898,7 +908,7 @@ function importPayload(db, payload, options = {}) {
         ELSE events.douban_event_type
       END,
       classification_source = CASE
-        WHEN events.classification_source = 'agent' THEN events.classification_source
+        WHEN events.classification_source IN ('agent', 'filtered') THEN events.classification_source
         ELSE excluded.classification_source
       END,
       body_source = CASE
@@ -958,7 +968,7 @@ function importPayload(db, payload, options = {}) {
       })
       : null;
     const batchContentKeys = new Set();
-    let skippedLowSocial = 0;
+    let filteredCount = 0;
     const deleteEvent = db.prepare("DELETE FROM events WHERE event_uid = ?");
     const eventExistsStmt = db.prepare("SELECT 1 AS ok FROM events WHERE event_uid = ? LIMIT 1");
     const newImportUidsByCitySource = new Map();
@@ -977,14 +987,21 @@ function importPayload(db, payload, options = {}) {
         : events;
 
       for (const event of cityEvents) {
-        const lowSocial = matchLowSocialEvent({
-          title: event.title,
-          body: event.body,
-          rawDetailText: event.rawDetailText || event.detailText,
-        });
-        if (lowSocial) {
-          skippedLowSocial += 1;
-          continue;
+        const filterReason = intakeFilterReason(event);
+        const source = String(event.classification_source || "").trim();
+        if (filterReason && source !== "agent" && source !== "filtered") {
+          const fields = buildFilteredClassificationFields(
+            filterReason,
+            event.douban_event_type || event.doubanEventType,
+          );
+          event.category = fields.category;
+          event.score = fields.score;
+          event.suggested = fields.suggested;
+          event.reviewReason = fields.reviewReason;
+          event.classification_source = fields.classification_source;
+          filteredCount += 1;
+        } else if (source === "filtered") {
+          filteredCount += 1;
         }
 
         let titlePoiDecision = null;
@@ -1092,8 +1109,8 @@ function importPayload(db, payload, options = {}) {
       );
     }
 
-    if (skippedLowSocial > 0) {
-      setMetaValue(db, "last_import_skipped_low_social", String(skippedLowSocial));
+    if (filteredCount > 0) {
+      setMetaValue(db, "last_import_filtered", String(filteredCount));
     }
     if (skippedDuplicate > 0) {
       setMetaValue(db, "last_import_skipped_duplicate", String(skippedDuplicate));
@@ -1594,11 +1611,24 @@ function applyEventTime(db, eventUid, decision, options = {}) {
 function applyEventClassification(db, eventUid, decision) {
   const {
     CLASSIFICATION_SOURCE_AGENT,
+    CLASSIFICATION_SOURCE_FILTERED,
     normalizeCategory,
     scoreFromSuggestion,
     validateClassificationDecision,
   } = require("./event-classification");
-  const check = validateClassificationDecision({ ...decision, event_uid: eventUid });
+  const existing = getEventByUid(db, eventUid);
+  if (!existing) {
+    throw new Error(`活动不存在: ${eventUid}`);
+  }
+  if (existing.classification_source === CLASSIFICATION_SOURCE_FILTERED && typeof decision.filtered !== "boolean") {
+    return existing;
+  }
+  const filtered = decision.filtered === true;
+  const check = validateClassificationDecision({
+    ...decision,
+    event_uid: eventUid,
+    suggested: filtered ? false : decision.suggested,
+  });
   if (!check.ok) {
     throw new Error(check.errors.join("；"));
   }
@@ -1614,11 +1644,11 @@ function applyEventClassification(db, eventUid, decision) {
     WHERE event_uid = @event_uid
   `).run({
     event_uid: eventUid,
-    suggested: decision.suggested ? 1 : 0,
+    suggested: filtered ? 0 : (decision.suggested ? 1 : 0),
     category: check.category,
     review_reason: check.reason,
-    score: scoreFromSuggestion(decision.suggested),
-    classification_source: CLASSIFICATION_SOURCE_AGENT,
+    score: scoreFromSuggestion(!filtered && decision.suggested),
+    classification_source: filtered ? CLASSIFICATION_SOURCE_FILTERED : CLASSIFICATION_SOURCE_AGENT,
     updated_at: now,
   });
   if (!result.changes) {

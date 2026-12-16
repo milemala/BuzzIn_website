@@ -2,7 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { CLASSIFICATION_SOURCE_AGENT } = require("./event-classification");
+const { CLASSIFICATION_SOURCE_AGENT, CLASSIFICATION_SOURCE_FILTERED } = require("./event-classification");
 const { isExpired } = require("./event-import-ready");
 
 const workbenchRoot = path.join(__dirname, "..", "data", "poi-agent-workbench");
@@ -34,9 +34,9 @@ function listCitiesWithPendingClassification(db, source) {
     SELECT DISTINCT e.city
     FROM events e
     WHERE e.source = ?
-      AND COALESCE(e.classification_source, 'pending') != ?
+      AND COALESCE(e.classification_source, 'pending') NOT IN (?, ?)
     ORDER BY e.city ASC
-  `).all(source, CLASSIFICATION_SOURCE_AGENT)
+  `).all(source, CLASSIFICATION_SOURCE_AGENT, CLASSIFICATION_SOURCE_FILTERED)
     .map((row) => row.city)
     .filter(Boolean);
 }
@@ -105,8 +105,8 @@ function exportClassificationPending(db, options) {
   `;
   const params = [source, city];
   if (!options.refresh) {
-    sql += ` AND COALESCE(e.classification_source, 'pending') != ?`;
-    params.push(CLASSIFICATION_SOURCE_AGENT);
+    sql += ` AND COALESCE(e.classification_source, 'pending') NOT IN (?, ?)`;
+    params.push(CLASSIFICATION_SOURCE_AGENT, CLASSIFICATION_SOURCE_FILTERED);
   }
   sql += ` ORDER BY e.source_position ASC, e.event_uid ASC LIMIT ?`;
   params.push(options.limit || 2000);
@@ -147,6 +147,7 @@ function exportActiveClassificationPending(db, options) {
     ORDER BY e.source_position ASC, e.event_uid ASC
   `;
   const rows = db.prepare(sql).all(source, city)
+    .filter((row) => row.classification_source !== CLASSIFICATION_SOURCE_FILTERED)
     .filter((row) => !isExpired({ endDate: row.end_date, startDate: row.start_date }));
 
   const outDir = workbenchDir(city, source);

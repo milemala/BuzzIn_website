@@ -1,5 +1,21 @@
 # 活动抓取主流程（豆瓣 + 小红书）
 
+## 2026-12-16 起的执行口径（豆瓣 / 小红书 / 摩天轮，优先于下方旧流程）
+
+1. **默认只增量录入线上审核台**。不写 Mac 本地审核库，不自动通过、不推送 Zup；在独立临时目录取得原帖和原海报，先核对时间、地点、同一场次、正文及参加方式。原帖无对应海报时不要换素材；原图和 4:3 成图均须回读。下文旧版直接写本地库、整库同步、会覆盖旧项的 append-city 等命令不得直接用于线上批次。
+2. **暂停的是自动“挡下待处理”和“过滤”，不是规则本身。** 唯一开关 [lib/event-review-policy.json](../lib/event-review-policy.json) 的 `pauseAutomaticHolds: true`。原分类、得分和理由照常存档，不据此在抓取、交接、预检、时间、正文或 POI 步骤删行/跳过。未人工处理、未推送、未确认过期的活动进人工审核：齐全进“待定”，缺地点、时间等进相应待补项。缺结束时间不冒充仍开放，不能推算开闭时间。已明确过期、重复、来源不符、非独立原海报、已拒绝/已通过/手动分类和既有发布记录仍受原约束。摩天轮按原范围查演唱会和 Livehouse 未来 30 天；不能因软分类跳过范围内活动。
+3. **POI 同批完成**，包括原挡下、过滤、存疑和未匹配项。逐组核原帖与真实地图候选：真实场馆/别名 → 同楼、同门牌、同园区/场馆入口 → 可核实的同街段、指定交叉口或明确地标。名称不必逐字相同，不因楼层、铺位、后缀小差异拒配。不能用异地同名分店、无关商户、附近随意点、整条长路中心或区级中心；门牌和城区冲突时复查。完全没有可靠位置、跨多处无明确集合点或证据冲突未解才留人工。详见 [POI 手册](event-poi-agent-workflow.md)。
+4. **单写入与复核**：取当前线上 UID、场次及表结构基线；仅新增未入库候选，按批备份、先 dry-run 再短事务，读回线上审核台、原图、封面、POI 和状态。重跑预检新增应为 0；确认无发布回执、旧审核决定未改；报告精确 / 近似 / 待核、待定与字段待补，避免将重叠标签相加。没有可用线上写入通路则只暂存、报告，不退回本地审核库。
+5. **恢复**：仅在用户要求时，把同一配置的布尔值改为 `false`，同步项目与线上审核服务，重启审核服务并刷新页面。仍未人工处理的条目按原判重新进入原队列；不回滚活动库、人工决定、POI、时间或历史记录。
+
+### 专用增量通路接线检查
+
+- 从项目根目录运行。每次开始前核对项目配置和线上 `GET /api/events` 的 `pauseAutomaticHolds` 一致。**不能复用旧临时目录的 UID、快照和无开关旧脚本直接跑**。交接先调用 `require("./lib/event-review-policy").candidateRouting(row)`；仅 `skipSoftFilter` 为真才能按旧摩天轮软规则跳过。保留原 `classification_source`、`suggested`、理由、分数，不将“放行”写成通过。交接与写入双重验证 `needsPoiReview` 时必须有 Agent 逐条 POI 决定或明确未匹配依据；先核实真实原帖、原海报和有效范围，去重、时间、提交保护仍须单独执行。
+- **新建干净交接目录**：项目根运行 `node scripts/init-online-review-batch.js douban` 或 `node scripts/init-online-review-batch.js xhs-mtl`，用输出的独立临时目录作为本批工作区。初始化器只复制项目私有 `data/crawl-runs/20261216-review-template/` 下的脚本，不联网、不复制上批数据、不写审核库；缺模板应停止并核实，不能改用旧批脚本。用**本次线上只读**结果新建 `baseline.json`（含 schemas 各表 PRAGMA table_info）、豆瓣 `known.json`（纯数字 ID 的字符串数组）或小红书/摩天轮 `existing-ids.json`（完整 UID 字符串数组）。所有命令保持项目根目录为 cwd。
+- 原帖海报核验、去重及来源范围检查后，豆瓣 `poi.json`、小红书/摩天轮 `poi-decisions.json` 以活动 UID 为键，写 `action: match` + 真实点位、`reason`、`keyword`；确无可靠地址用 `action: reject` + `reason` **仅表示拒配 POI，不能拒绝活动**。小红书/摩天轮 `batchqa.cjs` 的 `--all-poi` 只用于已查完、含明确拒配的交接。用本批 `pipeline.cjs prepare` 及 `preflight` 分别检查本地准备和远端预检，按授权再由唯一写入方使用 `commit`；写入方须复核已备份、无过期/重复、无历史改写、可回读、无活动推送。两端会比较开关，未逐条处理 POI 的放行项不能跳过 POI 工序。共享园区、商场等近似锚点不等于同一场，遇同名冲突停在预检、核对门牌和场次，不自动拒绝、也不绕过去重。
+- 近似点 `poi_match_source=agent_anchor`，原场馆名与详细地址不改，`poi_agent_reason` 写明依据、层级和来源。真实 POI ID 和坐标必需；不学习为精确地址，不自动关联商户。审核台原判仅在 API 视图以 `auto_hold_paused` 和 `auto_hold_original` 标明，不对数据库批量改状态。网页手动分类另存来源，重载不绕过人工决定。
+- 验收：`node --test lib/event-review-policy.test.js`。旧软规则的测试必须继续通过，开关不影响资格、鉴权、商户或发布调度。
+
 > **新开会话必读本文**。流程以仓库内文档与 Cursor 规则为准，**不依赖聊天上下文**。  
 > **用户**只对 Agent 用自然语言提需；**Agent** 读本文并执行。提需示例见 [`AGENTS.md`](../AGENTS.md)。
 
@@ -90,7 +106,7 @@ Workbench 目录：
 
 | # | 步骤 | 执行者 | 命令 / 产物 |
 |---|------|--------|-------------|
-| 1 | 抓取入库 | JS | `scrape-douban-week-events.js` 或 `prepare-city-poi-for-agent.js --city=`。话剧、音乐剧、交响、旅游课等不结伴类型由 `lib/event-low-social-filter.js` 丢掉，不补位 |
+| 1 | 抓取入库 | JS | `scrape-douban-week-events.js` 或 `prepare-city-poi-for-agent.js --city=`。话剧、音乐剧、交响、旅游课等不结伴类型由 `lib/event-low-social-filter.js` 入库并标成「过滤」，不进待定，不补位 |
 | 2 | 校正时间 | Agent + JS | `export-events-for-time.js` → Agent 写 `time-decisions.json` → `apply-event-time-decisions.js` |
 | 3 | 分类挡下 | Agent + JS | `export-events-for-classification.js --city=` → `classification-decisions.json` → apply |
 | 4 | 写介绍 | Agent + JS | `export-events-for-body.js` → `body-decisions.json` → apply |

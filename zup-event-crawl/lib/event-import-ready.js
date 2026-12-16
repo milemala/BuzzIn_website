@@ -206,6 +206,7 @@ function buildImportContent(event, maxLen = 2000) {
 }
 
 function resolveNowMerchantId(event, options = {}) {
+  if (event.poi_match_source === "agent_anchor") return "";
   const explicit = String(event.now_merchant_id || "").trim();
   if (explicit) return explicit;
   const poiId = String(event.location_poi_id || "").trim();
