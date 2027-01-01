@@ -13,6 +13,15 @@ function serviceToken() {
   return token;
 }
 
+class NativeImGroupError extends Error {
+  constructor(operation, status, code) {
+    super(`自研 IM ${operation === "get" ? "查询" : "建群"}失败 (${status}/${code})`);
+    this.operation = operation;
+    this.status = status;
+    this.code = Number(code);
+  }
+}
+
 async function requestGroup(id, body) {
   const response = await fetch(groupsUrl + (id ? "/" + encodeURIComponent(id) : ""), {
     method: body ? "POST" : "GET",
@@ -23,7 +32,7 @@ async function requestGroup(id, body) {
   });
   const result = await response.json();
   if (!response.ok || result.code !== 0 || !result.data) {
-    throw new Error(`自研 IM ${id ? "查询" : "建群"}失败 (${response.status}/${result.code})`);
+    throw new NativeImGroupError(id ? "get" : "create", response.status, result.code);
   }
   return result.data;
 }
@@ -60,4 +69,4 @@ function uniquePendingShops(merchants, activeUids) {
   });
 }
 
-module.exports = { ensureMerchantImGroup, uniquePendingShops };
+module.exports = { ensureMerchantImGroup, uniquePendingShops, requestGroup, NativeImGroupError };

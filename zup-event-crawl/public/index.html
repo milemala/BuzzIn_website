@@ -265,6 +265,23 @@
       .cover-wrap,.cover{min-height:220px}
       .search{min-width:0;width:100%}
     }
+    .cloud-job{border:1px solid var(--line);border-radius:14px;background:var(--panel);margin:0 0 20px;padding:16px 18px;font-size:14px}
+    .cloud-job [hidden]{display:none!important}
+    .job-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+    .job-row strong{font-size:16px}
+    .job-row select{border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:white;color:var(--text);margin-left:auto;max-width:min(100%,340px)}
+    .cloud-job [data-job=state]{border-radius:20px;background:#eee9de;padding:4px 10px;font-size:13px;font-weight:700}
+    .cloud-job [data-job=state].running,.cloud-job [data-job=state].done{background:#e7f5ec;color:#197549}
+    .cloud-job [data-job=state].issues{background:#fff3c4;color:#806200}
+    .cloud-job progress{accent-color:#247950;flex:1;min-width:70px;height:14px}
+    .cloud-job [data-job=number]{font-variant-numeric:tabular-nums;font-weight:700}
+    .cloud-job [data-job=stats]{margin:6px 0 10px;line-height:1.7}
+    .cloud-job [data-job=note]{margin-right:auto;font-size:13px;color:#65594b}
+    .cloud-job [data-job=warning]:not(:empty){padding:6px 0;color:#943b2a;font-weight:700}
+    .cloud-job [data-job=cancel],.cloud-job summary{color:#a0392d}
+    .cloud-job summary{cursor:pointer;margin-top:12px}
+    .cloud-job ol{max-height:240px;overflow:auto;line-height:1.8;overflow-wrap:anywhere}
+    .cloud-job .meta{margin:7px 0 10px;overflow-wrap:anywhere}
   </style>
 </head>
 <body>
@@ -293,6 +310,27 @@
   </header>
 
   <main class="wrap">
+    <section class="cloud-job" id="cloudJob" aria-label="云端批量推送" hidden>
+      <div role="status" data-job="warning"></div>
+      <div data-job="info" hidden>
+        <div class="job-row">
+          <strong data-job="heading"></strong><span data-job="state"></span>
+          <button class="btn" data-job="current" hidden>返回进行中的任务</button>
+          <select aria-label="最近推送任务" data-job="history" hidden></select>
+        </div>
+        <div class="meta" data-job="scope"></div>
+        <div class="job-row"><progress aria-label="云端推送进度" data-job="bar"></progress><span data-job="number"></span></div>
+        <div data-job="stats"></div>
+        <div class="job-row">
+          <span data-job="note"></span>
+          <button class="btn" data-job="pause">暂停</button>
+          <button class="btn primary" data-job="resume">继续</button>
+          <button class="btn" data-job="cancel">中止</button>
+          <button class="btn primary" data-job="retry">重试失败项</button>
+        </div>
+        <details data-job="details" hidden><summary data-job="summary"></summary><ol data-job="list"></ol></details>
+      </div>
+    </section>
     <section class="filters source-filters">
       <p class="filter-label">活动来源</p>
       <div class="seg" id="sourceFilter"></div>
@@ -358,6 +396,7 @@
   </div>
 
   <script src="/buzz-env-ui.js"></script>
+  <script src="/event-import-jobs.js"></script>
   <script>
     let payload = { events: [], cities: [], cityMeta: {}, sourcePages: {}, dateWindow: [], eventCategories: [] };
     const stateKey = "zup-crawl-review-v1";
@@ -515,7 +554,8 @@
         return `<span class="chip classify-pending">规则暂停 · 待人工审核</span>`;
       }
       if (isFiltered(event)) {
-        return `<span class="chip classify-filtered">过滤</span>`;
+        const label = honorsApprovalOverAutoFilter(event) ? "原自动过滤 · 已人工通过" : "过滤";
+        return `<span class="chip classify-filtered">${label}</span>`;
       }
       if (isClassificationPending(event)) {
         return `<span class="chip classify-pending">待分类</span>`;
@@ -901,6 +941,9 @@
           : "";
         return `<div class="import-status imported${hidden ? " hidden-now" : ""}">${statusWord} · ${escapeHtml(env)} · now_id <strong>${escapeHtml(event.buzz_now_id)}</strong>${groupLine}</div>`;
       }
+      if (event.import_status === "dedup") {
+        return `<div class="import-status pending">查重拦截 · ${escapeHtml(event.import_error || "已有相似活动")}</div>`;
+      }
       if (event.import_status === "failed") {
         return `<div class="import-status failed">推送失败：${escapeHtml(event.import_error || "未知错误")}</div>`;
       }
@@ -913,10 +956,7 @@
 
     /** 待推送：已通过 + 字段齐全 + 尚未写入 Buzz + 开始时间在 1 周内 */
     function isPendingImportEvent(event) {
-      if (getStatus(event) !== "approved") return false;
-      if (!isImportReady(event) || isImportedEvent(event)) return false;
-      if (startsAfterDays(event, 7)) return false;
-      return true;
+      return isApprovedReadyUnimported(event) && !startsAfterDays(event, 7);
     }
 
     function hasNoPoi(event) {
@@ -938,11 +978,18 @@
       return isPendingImportEvent(event);
     }
 
+    function honorsApprovalOverAutoFilter(event) {
+      return payload.pauseAutomaticHolds === true
+        && event.auto_classification_hold === true
+        && getStatus(event) === "approved";
+    }
+
     /** 已通过、字段齐全、还没推送。周筛选上的「待推送」用这个，不要求一周内开始。 */
     function isApprovedReadyUnimported(event) {
-      if (getStatus(event) !== "approved") return false;
-      if (!isImportReady(event) || isImportedEvent(event)) return false;
-      return true;
+      if (event.import_status === "dedup") return false;
+      if (getStatus(event) !== "approved" || isExpired(event)) return false;
+      if (isFiltered(event) && (!honorsApprovalOverAutoFilter(event) || filteredEventEnded(event))) return false;
+      return isImportReady(event) && !isImportedEvent(event);
     }
 
     /** 距离开始筛选下的批量推送：不要求 1 周内开始 */
@@ -966,7 +1013,8 @@
     }
 
     function upsertEvent(updated) {
-      const idx = payload.events.findIndex((item) => (item.eventUid || item.event_uid) === (updated.eventUid || updated.event_uid));
+      const uid = updated.eventUid || updated.event_uid || updated.id;
+      const idx = eventUidToIndex.get(uid);
       if (idx >= 0) {
         const merged = { ...payload.events[idx], ...updated };
         // POI/body edits return raw saved fields; retain the review projection until explicit reclassification.
@@ -976,8 +1024,11 @@
           if (merged.startDate && merged.endDate) merged.review_time_unconfirmed = false;
         }
         payload.events[idx] = merged;
+        eventIndex[idx] = {
+          event: merged, index: idx, expired: isExpired(merged),
+          city: getCityKey(merged), source: getSourceKey(merged),
+        };
       }
-      rebuildEventIndex();
     }
 
     function suggestPoiKeyword(event) {
@@ -1123,9 +1174,11 @@
       const field = card?.querySelector("[data-import-field='publish_user_id']");
       const fromCard = String(field?.value || "").trim();
       if (fromCard) return fromCard;
+      const event = findEventByUid(uid);
+      if (event?.buzz_env === "prod") return field ? "" : String(event.publish_user_override || "");
       // 批量推送会处理当前筛选的全部活动，但页面一次只画出一页。
       // 没画出来的卡片读不到输入框，必须用这条活动自己已保存的发布账号。
-      return publishUserIdFromEvent(findEventByUid(uid));
+      return publishUserIdFromEvent(event);
     }
 
     function importEnvLabel() {
@@ -1169,7 +1222,7 @@
       importAbortRequested = true;
       importAbortController?.abort();
       importModalAbortEl.disabled = true;
-      importProgressLatestEl.innerHTML = "<strong>正在中止…</strong>当前这条处理完后停止，不会开始下一条";
+      importProgressLatestEl.innerHTML = "<strong>正在中止…</strong>等待已发出的请求结束，不再开始新任务";
     }
 
     function setImportModalControls({ running }) {
@@ -1319,19 +1372,22 @@
     }
 
     function findEventByUid(uid) {
-      return payload.events.find((item) => (item.eventUid || item.event_uid || item.id) === uid) || null;
+      return payload.events[eventUidToIndex.get(uid)] || null;
     }
 
-    async function performEventImport(uid, signal) {
+    async function performEventImport(uid, signal, buzzEnv = BuzzEnvUi.getBuzzEnv()) {
       if (isImportAborted()) return { ok: false, aborted: true };
       const publishUserId = publishUserIdFromCard(uid);
       const fetchOpts = (body) => ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(BuzzEnvUi.importBody(body)),
+        body: JSON.stringify({ ...body, buzz_env: buzzEnv }),
         signal,
       });
-      if (publishUserId) {
+      const currentEvent = findEventByUid(uid);
+      // Explicit formal choices are verified by the import route. Only a clear
+      // of a previously saved override needs to be persisted before pushing.
+      if (currentEvent?.buzz_env === "prod" ? (!publishUserId && currentEvent.publish_user_override) : publishUserId) {
         const prepResponse = await fetch(
           `/api/events/${encodeURIComponent(uid)}/import-prep`,
           fetchOpts({ publish_user_id: publishUserId }),
@@ -1459,139 +1515,37 @@
       return [cityLabel, statusLabel, sourceLabel, categoryLabel, dateLabel, searchLabel].filter(Boolean).join(" · ");
     }
 
+    const cloudJobs = createEventJobPanel({
+      async onSettled() {
+        try {
+          await loadEvents();
+          render();
+        } catch {
+          setSaveState("云端任务已结束，请刷新活动列表", "warn");
+        }
+      },
+    });
+
     async function runBatchImport() {
-      if (importBusy) return;
+      if (importBusy || reviewBusy || cloudJobs.focusLive()) return;
       const eligible = getFilteredEvents().filter(canBatchImportEvent);
       if (!eligible.length) {
         setSaveState("当前筛选下没有可推送的活动（需已通过、字段齐全且尚未推送）", "warn");
         return;
       }
-      if (!(await BuzzEnvUi.confirmProdAction(`将批量推送 ${eligible.length} 条活动到正式环境`))) return;
-      const filterSummary = currentFilterSummary();
-      const batchTotal = eligible.length;
-      importBusy = true;
-      document.getElementById("batchImportBtn").disabled = true;
-      const startedAt = Date.now();
-      openImportProgressModal({
-        title: "批量推送 Zup 中",
-        scope: `筛选：${filterSummary} · 共 ${batchTotal} 条`,
-        batchTotal,
-      });
-
-      let ok = 0;
-      let skipped = 0;
-      let fail = 0;
-      let processed = 0;
-
-      startImportElapsedTicker(startedAt, (elapsed) => {
-        updateImportProgressModal({
-          batchTotal,
-          processed,
-          ok,
-          skipped,
-          fail,
-          elapsed,
-          phase: "running",
-        });
-      });
-
-      try {
-        for (const event of eligible) {
-          if (isImportAborted()) break;
-          const uid = event.eventUid || event.event_uid || event.id;
-          updateImportProgressModal({
-            batchTotal,
-            processed,
-            ok,
-            skipped,
-            fail,
-            elapsed: formatDuration(Date.now() - startedAt),
-            latestText: `<strong>正在推送 Zup (${processed + 1}/${batchTotal})</strong>${escapeHtml(event.title || uid)}`,
-            phase: "running",
-          });
-          try {
-            const result = await performEventImport(uid, importAbortController.signal);
-            if (result.aborted) break;
-            if (result.skipped) skipped += 1;
-            else if (result.ok) ok += 1;
-            else {
-              fail += 1;
-              const errMsg = resolveImportFailureMessage(result, uid, event.title || uid);
-              recordImportFailure({ title: result.title || event.title || uid, error: errMsg });
-              updateImportProgressModal({
-                batchTotal,
-                processed: processed + 1,
-                ok,
-                skipped,
-                fail,
-                failures: importFailures,
-                elapsed: formatDuration(Date.now() - startedAt),
-                latestText: `<strong>推送失败 (${processed + 1}/${batchTotal})</strong>${escapeHtml(result.title || event.title || uid)}<br>${escapeHtml(errMsg)}`,
-                phase: "running",
-              });
-            }
-            processed += 1;
-          } catch (error) {
-            if (error.name === "AbortError" || isImportAborted()) break;
-            fail += 1;
-            processed += 1;
-            const errMsg = error.message || "请求异常";
-            recordImportFailure({ title: event.title || uid, error: errMsg });
-            updateImportProgressModal({
-              batchTotal,
-              processed,
-              ok,
-              skipped,
-              fail,
-              failures: importFailures,
-              elapsed: formatDuration(Date.now() - startedAt),
-              latestText: `<strong>推送失败 (${processed}/${batchTotal})</strong>${escapeHtml(event.title || uid)}<br>${escapeHtml(errMsg)}`,
-              phase: "running",
-            });
-          }
-        }
-
-        const elapsed = formatDuration(Date.now() - startedAt);
-        const aborted = isImportAborted();
-        finishImportProgressModal({
-          batchTotal,
-          processed,
-          ok,
-          skipped,
-          fail,
-          elapsed,
-          aborted,
-          failures: importFailures,
-          latestText: aborted
-            ? `<strong>已中止</strong>已完成 ${processed} 条 · 成功 ${ok} · 跳过 ${skipped} · 失败 ${fail}`
-            : (fail > 0
-              ? `<strong>本批结束</strong>成功 ${ok} · 跳过 ${skipped} · 失败 ${fail} · 详见下方失败明细`
-              : `<strong>本批结束</strong>全部处理完成`),
-        });
-        await loadEvents();
-        const failSummary = summarizeImportFailures(importFailures);
-        setSaveState(
-          aborted
-            ? `批量推送已中止：已完成 ${processed} 条 · 成功 ${ok} · 跳过 ${skipped} · 失败 ${fail} · ${elapsed}${failSummary}`
-            : `批量推送完成：成功 ${ok} · 跳过 ${skipped} · 失败 ${fail} · ${elapsed}${failSummary}`,
-          (aborted || fail) ? "warn" : "ok",
-        );
-        render();
-      } catch (error) {
-        finishImportProgressModal({
-          batchTotal,
-          processed,
-          ok,
-          skipped,
-          fail,
-          elapsed: formatDuration(Date.now() - startedAt),
-          error: error.message || "批量推送失败",
-        });
-        setSaveState(error.message || "批量推送失败", "error");
-      } finally {
-        importBusy = false;
-        document.getElementById("batchImportBtn").disabled = false;
+      const buzzEnv = BuzzEnvUi.getBuzzEnv();
+      if (eligible.some(event => event.buzz_env !== buzzEnv)) {
+        setSaveState("推送环境已切换，请等待列表刷新", "warn");
+        return;
       }
+      const scope = currentFilterSummary();
+      const items = eligible.map(event => {
+        const uid = event.eventUid || event.event_uid || event.id;
+        return {uid, publisher:publishUserIdFromCard(uid)};
+      });
+      if (!(await BuzzEnvUi.confirmProdAction(`将在云端批量推送 ${items.length} 条活动到正式环境。任务保存后，关闭页面仍会继续推送。`))) return;
+      if (importBusy || reviewBusy || buzzEnv !== BuzzEnvUi.getBuzzEnv() || cloudJobs.focusLive()) return;
+      await cloudJobs.submit(items, scope);
     }
 
     async function runBatchPrep() {
@@ -1714,6 +1668,7 @@
 
     function computeFilterMetrics() {
       const today = todayDateValue();
+      const needle = searchTerm.trim().toLowerCase();
       const cityStatsMap = new Map([["all", initReviewCounts()]]);
       const cityScoped = [];
       const baseScoped = [];
@@ -1766,8 +1721,8 @@
         for (const key of STATUS_FILTER_KEYS) {
           if (key === "expired" || key === "all") continue;
           if (matchesStatusFilter(event, key)) {
-            statusCounts[key] += 1;
-            if (START_DISTANCE_FILTERS.has(key) && isApprovedReadyUnimported(event)) {
+            if (key !== "import_ready" || matchesVisibleFields(event, needle)) statusCounts[key] += 1;
+            if (START_DISTANCE_FILTERS.has(key) && isApprovedReadyUnimported(event) && matchesVisibleFields(event, needle)) {
               startWeekPendingImport[key] += 1;
             }
           }
@@ -2399,7 +2354,11 @@
       if (filter === "filtered") {
         return isFiltered(event) && getStatus(event) === "pending" && !filteredEventEnded(event);
       }
+      if (filter === "import_ready") return isPendingImportEvent(event);
       if (isFiltered(event)) {
+        if (START_DISTANCE_FILTERS.has(filter)) {
+          return isApprovedReadyUnimported(event) && matchesStartWeekFilter(event, filter);
+        }
         const filteredStatus = getStatus(event);
         if (filter === "approved" || filter === "rejected") return filteredStatus === filter;
         if (filter === "expired") return isExpired(event);
@@ -2407,7 +2366,6 @@
         return false;
       }
       const status = getStatus(event);
-      if (filter === "import_ready") return isPendingImportEvent(event);
       if (filter === "classification-pending") {
         return status === "pending" && isClassificationPending(event);
       }
@@ -2479,6 +2437,14 @@
       return event.sourceName || known[getSourceKey(event)] || getSourceKey(event);
     }
 
+    function matchesVisibleFields(event, needle) {
+      if (categoryFilter !== "all" && event.category !== categoryFilter) return false;
+      if (dateFilter !== "all" && !eventOccursOnDate(event, dateFilter)) return false;
+      if (!needle) return true;
+      const searchText = `${event.title} ${event.location} ${event.owner} ${event.category}`.toLowerCase();
+      return searchText.includes(needle);
+    }
+
     function getFilteredEvents() {
       const scoped = statusFilter === "expired"
         ? (filterMetrics?.expiredScoped || [])
@@ -2489,12 +2455,7 @@
       for (const event of scoped) {
         if (statusFilter !== "expired" && isExpired(event)) continue;
         if (!matchesStatusFilter(event, statusFilter)) continue;
-        if (categoryFilter !== "all" && event.category !== categoryFilter) continue;
-        if (dateFilter !== "all" && !eventOccursOnDate(event, dateFilter)) continue;
-        if (needle) {
-        const searchText = `${event.title} ${event.location} ${event.owner} ${event.category}`.toLowerCase();
-          if (!searchText.includes(needle)) continue;
-        }
+        if (!matchesVisibleFields(event, needle)) continue;
         const uid = event.eventUid || event.event_uid || event.id;
         filtered.push({ event, index: eventUidToIndex.get(uid) ?? 0 });
       }
@@ -2755,7 +2716,7 @@
                 <span class="chip">${escapeHtml(event.district || event.city)}</span>
                 ${renderClassificationChip(event)}
                 <span class="chip">来源#${escapeHtml(event.sourcePosition || "-")}</span>
-                <span class="import-ready-tag ${ready ? "" : "no"}">${ready ? (event.auto_hold_paused && status === "pending" ? "待审" : "可推送") : "未齐"}</span>
+                <span class="import-ready-tag ${ready ? "" : "no"}">${ready ? (imported ? "已推送" : importable ? "可推送" : status === "pending" ? "待审" : "资料齐") : "未齐"}</span>
                 ${event.poi_match_source === "agent_anchor"
     ? `<span class="chip classify-pending">近似定位</span>`
     : event.location_poi_id
@@ -2787,7 +2748,9 @@
                 <div class="import-row">
                   <div class="import-field">
                     <label for="user-${escapeHtml(uid)}">发布者 user_id</label>
-                    <input id="user-${escapeHtml(uid)}" type="text" data-import-field="publish_user_id" value="${escapeHtml(effectivePublishUserId(event))}" placeholder="854508330">
+                    <input id="user-${escapeHtml(uid)}" type="text" data-import-field="publish_user_id" value="${escapeHtml(event.buzz_env === "prod" ? event.publish_user_override || "" : effectivePublishUserId(event))}"
+                      data-saved-publisher="${escapeHtml(event.buzz_env === "prod" ? event.publish_user_override || "" : effectivePublishUserId(event))}"
+                      placeholder="${event.buzz_env === "prod" ? (event.event_publish_mode === "pool" ? "留空：正式账号池" : event.event_publish_mode === "fixed" ? "留空：已配置正式账号" : "填写正式 Zup 用户 ID") : "854508330"}">
                   </div>
                   <div class="import-field">
                     <label for="type-${escapeHtml(uid)}">now_type（1 动态 / 2 即刻邀约 / 3 预约）</label>
@@ -3095,7 +3058,9 @@
       if (!field) return;
       const card = field.closest("article.card[data-uid]");
       if (!card) return;
-      saveImportPrep(card.dataset.uid, { publish_user_id: field.value.trim() });
+      if (field.value.trim() !== field.dataset.savedPublisher) {
+        saveImportPrep(card.dataset.uid, { publish_user_id: field.value.trim() });
+      }
     });
 
     listEl.addEventListener("input", (event) => {
@@ -3148,8 +3113,10 @@
     Promise.all([BuzzEnvUi.initBuzzEnvUi("#buzzEnvBar"), loadServerState()])
       .then(() => {
         updateBatchImportButtonLabel();
+        cloudJobs.refresh(true);
         window.onBuzzEnvChanged = async () => {
           updateBatchImportButtonLabel();
+          cloudJobs.refresh(true);
           await loadEvents();
           render();
         };

@@ -35,7 +35,7 @@ const {
   batchImportApprovedEvents,
   batchUpdateEventsExpiredAt,
   deleteEventFromBuzz,
-  importEventToBuzz,
+  queuedEventImport,
   updateEventNowStatus,
 } = require("../lib/buzz-now-import");
 const {
@@ -65,6 +65,7 @@ const { MERCHANT_TYPES } = require("../lib/merchant-import-ready");
 const { listBuzzEnvsPublic, normalizeBuzzEnv } = require("../lib/buzz-env");
 const { getPublishUserPoolStatus, addVestUser, updateVestUser, removeVestUser, findVestUser, suggestNextVestPhone, DEFAULT_VEST_AVATAR } = require("../lib/publish-user-pool");
 const { BuzzAdminClient } = require("../lib/buzz-now-import");
+const { verifyProductionEventPublisher } = require("../lib/zup-event-publisher");
 const {
   batchDissolveMerchantGroups,
   getMerchantBubbleState,
@@ -130,6 +131,8 @@ const decisionsPath = path.join(root, "data", "review-decisions.json");
 const eventsPath = path.join(root, "data", "crawled-events.json");
 const imageCacheDir = path.join(root, "data", "image-cache");
 const db = openDatabase(dbPath);
+const { createEventImportJobs } = require("../lib/event-import-jobs");
+const eventJobs = createEventImportJobs(db);
 
 function parseBuzzEnvFromRequest(req, body = {}) {
   const parsed = url.parse(req.url, true);
@@ -388,6 +391,7 @@ async function handleImageProxy(req, res, parsed) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let body = "";
+    req.setEncoding("utf8");
     req.on("data", (chunk) => {
       body += chunk;
       if (body.length > 2 * 1024 * 1024) {
@@ -468,6 +472,23 @@ async function handleApi(req, res, pathname) {
   if (req.method === "GET" && pathname === "/api/publish-user-pool/status") {
     const buzzEnv = parseBuzzEnvFromRequest(req);
     sendJson(res, 200, getPublishUserPoolStatus(db, buzzEnv));
+    return;
+  }
+
+  if (pathname === "/api/event-import-jobs" && ["GET","POST"].includes(req.method)) {
+    try {
+      const query = url.parse(req.url, true).query;
+      let snapshot;
+      if (req.method === "GET") {
+        snapshot = eventJobs.read(query.buzz_env, query.id);
+      } else {
+        const body = JSON.parse(await readBody(req));
+        snapshot = body.action === "create" ? await eventJobs.create(body) : await eventJobs.control(body);
+      }
+      sendJson(res, req.method === "POST" ? 202 : 200, { ok:true, ...snapshot }, req);
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok:false, error:error.message });
+    }
     return;
   }
 
@@ -656,7 +677,8 @@ async function handleApi(req, res, pathname) {
       const eventUid = decodeURIComponent(eventImportMatch[1]);
       const body = JSON.parse((await readBody(req)) || "{}");
       const buzzEnv = parseBuzzEnvFromRequest(req, body);
-      const result = await importEventToBuzz(db, eventUid, {
+      const result = await queuedEventImport(db, eventUid, {
+        shouldAbort: () => req.aborted || res.destroyed,
         buzz_env: buzzEnv,
         publish_user_id: body.publish_user_id,
       });
@@ -703,9 +725,10 @@ async function handleApi(req, res, pathname) {
         buzz_env: buzzEnv,
         event_uids: Array.isArray(body.event_uids) ? body.event_uids : undefined,
         limit: body.limit || 200,
-        delayMs: body.delay_ms ?? 1200,
+        delayMs: body.delay_ms ?? (buzzEnv === "prod" ? 0 : 1200),
+        parallel: buzzEnv === "prod",
         dedup: body.dedup !== false,
-        shouldAbort: () => req.aborted,
+        shouldAbort: () => req.aborted || res.destroyed,
       });
       sendJson(res, 200, { ok: true, ...report });
     } catch (error) {
@@ -781,6 +804,10 @@ async function handleApi(req, res, pathname) {
       const eventUid = decodeURIComponent(eventPrepMatch[1]);
       const body = JSON.parse((await readBody(req)) || "{}");
       const buzzEnv = parseBuzzEnvFromRequest(req, body);
+      const enteredPublisher = String(body.publish_user_id || "").trim();
+      if (buzzEnv === "prod" && enteredPublisher) {
+        await verifyProductionEventPublisher(new BuzzAdminClient({ buzz_env: buzzEnv }), enteredPublisher);
+      }
       const updated = updateEventImportPrep(db, eventUid, body, { buzz_env: buzzEnv });
       sendJson(res, 200, { ok: true, event: updated });
     } catch (error) {
@@ -1620,6 +1647,12 @@ function serveStatic(req, res, pathname) {
 ensureDatabaseSeeded();
 
 const reviewPassword = loadReviewPassword(root);
+const reviewHttpsOrigin = String(process.env.REVIEW_HTTPS_ORIGIN || "").trim();
+const hostedAuth = reviewHttpsOrigin && require("../lib/review-auth-hosted").createHostedReviewAuth({
+  origin: reviewHttpsOrigin,
+  password: reviewPassword,
+  directory: path.join(root, "data", ".review-auth"),
+});
 assertReviewBindAllowed(host, reviewPassword);
 
 function redirectToLogin(res, nextPath) {
@@ -1631,8 +1664,12 @@ function redirectToLogin(res, nextPath) {
   res.end();
 }
 
-async function handleReviewLogin(req, res) {
-  const remoteAddress = req.socket.remoteAddress || "";
+async function handleReviewLogin(req, res, requestMode) {
+  if (hostedAuth && (!requestMode.https || !hostedAuth.acceptsLogin(req))) {
+    sendJson(res, 403, { ok: false, error: "请从审核台 HTTPS 页面登录" });
+    return;
+  }
+  const remoteAddress = requestMode?.ip || req.socket.remoteAddress || "";
   const locked = loginLocked(remoteAddress);
   if (locked.locked) {
     sendJson(res, 429, { ok: false, error: "密码试错次数太多，请稍后再试" });
@@ -1654,12 +1691,12 @@ async function handleReviewLogin(req, res) {
     return;
   }
   clearLoginFailures(remoteAddress);
-  const token = createSession();
+  const loginCookie = hostedAuth ? hostedAuth.create() : sessionCookie(createSession());
   const next = safeNextPath(body.next);
   res.writeHead(200, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
-    "Set-Cookie": sessionCookie(token),
+    "Set-Cookie": loginCookie,
   });
   res.end(`${JSON.stringify({ ok: true, next })}\n`);
 }
@@ -1668,6 +1705,22 @@ const server = http.createServer((req, res) => {
   const parsed = url.parse(req.url, true);
   const pathname = parsed.pathname || "/";
   const remoteAddress = req.socket.remoteAddress || "";
+  const requestMode = hostedAuth ? hostedAuth.mode(req) : null;
+  if (hostedAuth && !requestMode.https && !requestMode.internal) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      // No cleartext login, API action, request body read or credential redirect.
+      sendJson(res, 426, { ok: false, error: "请从 HTTPS 入口打开审核台", url: hostedAuth.origin });
+      return;
+    }
+    res.writeHead(308, { Location: hostedAuth.upgradePath(pathname), "Cache-Control": "no-store" });
+    res.end();
+    return;
+  }
+
+  if (requestMode?.https && !["GET", "HEAD"].includes(req.method) && !hostedAuth.acceptsLogin(req)) {
+    sendJson(res, 403, { ok: false, error: "请从审核台 HTTPS 页面操作" });
+    return;
+  }
 
   if (req.method === "GET" && pathname === "/login.html") {
     res.writeHead(200, {
@@ -1682,23 +1735,46 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === "POST" && pathname === "/api/review-login") {
-    handleReviewLogin(req, res);
+    handleReviewLogin(req, res, requestMode).catch(() => {
+      if (!res.headersSent) sendJson(res, 503, { ok: false, error: "登录服务暂不可用，请稍后再试" });
+      else res.end();
+    });
     return;
   }
 
   if (pathname === "/logout") {
-    clearSession(readSessionToken(req.headers.cookie));
+    if (hostedAuth && (!requestMode.https || req.headers["sec-fetch-site"] === "cross-site")) {
+      sendJson(res, 403, { ok: false, error: "请在审核台完成退出" });
+      return;
+    }
+    if (!hostedAuth) clearSession(readSessionToken(req.headers.cookie));
+    let clearCookie;
+    try {
+      clearCookie = hostedAuth ? hostedAuth.clear(req.headers.cookie) : clearSessionCookie();
+    } catch {
+      sendJson(res, 503, { ok: false, error: "暂时无法退出，请稍后再试" });
+      return;
+    }
     res.writeHead(302, {
       Location: "/login.html",
       "Cache-Control": "no-store",
-      "Set-Cookie": clearSessionCookie(),
+      "Set-Cookie": clearCookie,
     });
     res.end();
     return;
   }
 
-  const authed = sessionIsValid(readSessionToken(req.headers.cookie));
-  if (clientNeedsPassword(remoteAddress, reviewPassword) && !authed) {
+  let authed;
+  try {
+    authed = hostedAuth
+      ? requestMode.https && hostedAuth.valid(req.headers.cookie)
+      : sessionIsValid(readSessionToken(req.headers.cookie));
+  } catch {
+    sendJson(res, 503, { ok: false, error: "会话服务暂不可用" });
+    return;
+  }
+  const needsPassword = hostedAuth ? !requestMode.internal : clientNeedsPassword(remoteAddress, reviewPassword);
+  if (needsPassword && !authed) {
     if (pathname.startsWith("/api/")) {
       sendJson(res, 401, { ok: false, error: "请先登录" });
       return;
@@ -1731,12 +1807,18 @@ server.on("error", (error) => {
 startDailyScheduleLoop(db, { startPublishBatchJob });
 
 server.listen(port, host, () => {
+  eventJobs.start().catch(error => {
+    console.error("恢复云端活动任务失败", error.message);
+    process.exit(1);
+  });
   const shownHost = host === "0.0.0.0" ? "127.0.0.1" : host;
   console.log(`Zup crawl review service: http://${shownHost}:${port}/`);
   console.log(`  活动审核: http://${shownHost}:${port}/`);
   console.log(`  商户审核: http://${shownHost}:${port}/merchants.html`);
   console.log(`  商户气泡: http://${shownHost}:${port}/merchant-bubbles.html`);
-  if (reviewPassword && host === "0.0.0.0") {
+  if (hostedAuth) {
+    console.log(`  审核台 HTTPS 入口：${hostedAuth.origin}/`);
+  } else if (reviewPassword && host === "0.0.0.0") {
     console.log(`  公网打开 http://服务器公网IP:${port}/ 时需要登录密码`);
   }
   console.log(`Database: ${dbPath}`);

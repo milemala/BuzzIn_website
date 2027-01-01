@@ -113,3 +113,22 @@ test("共享近似锚点遇到同名活动只留待核，不写拒绝决定", t 
     assert.equal(result.prepare("SELECT count(*) n FROM review_decisions").get().n,0);
   } finally {result.close();}
 });
+test("approved auto hold exposes provenance only; pause off, manual classification and stored decisions survive", t => {
+  const db = fixture(t);
+  const rawBefore = db.prepare("SELECT classification_source,suggested,score,review_reason FROM events WHERE event_uid='yes'").get();
+  const beforeDecisions = db.prepare("SELECT * FROM review_decisions ORDER BY event_uid").all();
+  const normal = (paused) => applyReviewPolicy(db,getEventsPayload(db),paused).events.find(row=>row.event_uid==="yes");
+  const off=normal(false), on=normal(true);
+  assert.equal(off.classification_source,"filtered");
+  assert.equal(off.auto_classification_hold,undefined);
+  assert.equal(on.classification_source,"filtered");
+  assert.equal(on.suggested,false);
+  assert.equal(on.auto_classification_hold,true);
+  assert.equal(on.auto_hold_paused,undefined);
+  assert.deepEqual(db.prepare("SELECT * FROM review_decisions ORDER BY event_uid").all(),beforeDecisions);
+  assert.deepEqual(db.prepare("SELECT classification_source,suggested,score,review_reason FROM events WHERE event_uid='yes'").get(),rawBefore);
+  const updated=saveManualClassification(db,"yes",()=>applyEventClassification(db,"yes",{category:"其他",suggested:false,filtered:true,reason:"明确人工分类"}));
+  assert.equal(updated.auto_classification_hold,false);
+  assert.equal(normal(true).auto_classification_hold,undefined);
+  assert.equal(normal(true).review_status,"approved");
+});

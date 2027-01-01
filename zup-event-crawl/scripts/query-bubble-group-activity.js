@@ -21,7 +21,7 @@ function readArg(name, fallback = "") {
 }
 
 function chinaDateString(date = new Date()) {
-  const offset = date.getTime() + date.getTimezoneOffset() * 60000 + 8 * 3600000;
+  const offset = date.getTime() + 8 * 3600000;
   const d = new Date(offset);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, "0");

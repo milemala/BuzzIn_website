@@ -18,7 +18,7 @@
     .top-inner{max-width:1080px;margin:0 auto;padding:18px 20px}
     h1{margin:0;font-size:22px;font-weight:800}
     .meta{margin-top:5px;color:var(--muted);font-size:13px;line-height:1.55}
-    .save-state{display:inline-flex;align-items:center;height:24px;border-radius:999px;margin-top:8px;padding:0 9px;background:#ece8f5;color:#5f5770;font-size:12px;font-weight:700}
+    .save-state{display:inline-flex;align-items:center;min-height:24px;border-radius:12px;margin-top:8px;padding:0 9px;background:#ece8f5;color:#5f5770;font-size:12px;font-weight:700}
     .save-state.ok{background:#e7f5ec;color:#197549}
     .save-state.warn{background:#fff3c4;color:#806200}
     .save-state.error{background:#fde8e4;color:#ad382c}
@@ -71,7 +71,7 @@
       </nav>
       <div class="buzz-env-bar" id="buzzEnvBar"></div>
       <h1>气泡群聊参与统计</h1>
-      <div class="meta">查询当前环境中<strong>未过期</strong>且挂了群聊的气泡，按天统计进群人数与发言人数（基于腾讯 IM 群成员与群消息）。</div>
+      <div class="meta">仅统计当前<strong>未过期</strong>气泡关联的群聊，按群去重。正式环境使用自研 IM。进群只计仍在群内的成员，发言只计可见用户消息，两项均排除群主。</div>
       <div class="save-state warn" id="saveState">请选择日期后查询</div>
     </div>
   </header>
@@ -118,7 +118,7 @@
     <section class="panel">
       <h2>汇总</h2>
       <div class="stats" id="stats">
-        <div class="stat"><b>—</b><span>未过期气泡（有群聊）</span></div>
+        <div class="stat"><b>—</b><span>未过期气泡关联群数</span></div>
         <div class="stat"><b>—</b><span>有用户进群</span></div>
         <div class="stat"><b>—</b><span>有用户发言</span></div>
         <div class="stat"><b>—</b><span>进群 / 发言人次</span></div>
@@ -161,7 +161,7 @@
     const datePresets = document.getElementById("datePresets");
 
     function chinaDateString(date = new Date()) {
-      const offset = date.getTime() + date.getTimezoneOffset() * 60000 + 8 * 3600000;
+      const offset = date.getTime() + 8 * 3600000;
       const d = new Date(offset);
       const y = d.getUTCFullYear();
       const m = String(d.getUTCMonth() + 1).padStart(2, "0");
@@ -197,16 +197,16 @@
 
     function renderStats(summary) {
       statsEl.innerHTML = `
-        <div class="stat"><b>${summary.bubbles_total}</b><span>未过期气泡（有群聊）</span></div>
+        <div class="stat"><b>${summary.bubbles_total}</b><span>未过期气泡关联群数</span></div>
         <div class="stat"><b>${summary.bubbles_with_join}</b><span>有用户进群</span></div>
         <div class="stat"><b>${summary.bubbles_with_speak}</b><span>有用户发言</span></div>
         <div class="stat"><b>${summary.join_user_count} / ${summary.speak_user_count}</b><span>进群 / 发言人次</span></div>
       `;
     }
 
-    function renderRows(items) {
+    function renderRows(items, emptyText) {
       if (!items.length) {
-        resultBody.innerHTML = `<tr><td class="empty" colspan="6">该时间段内没有进群或发言记录</td></tr>`;
+        resultBody.innerHTML = `<tr><td class="empty" colspan="6">${escapeHtml(emptyText)}</td></tr>`;
         return;
       }
       resultBody.innerHTML = items.map((item) => {
@@ -216,10 +216,10 @@
           ? '<span class="badge hot">有发言</span>'
           : (item.join_count > 0 ? '<span class="badge">仅进群</span>' : "");
         const joinDetail = item.joiners?.length
-          ? `<div class="detail">进群：${item.joiners.map((u) => `${u.user_id}（${u.join_date}）`).join("、")}</div>`
+          ? `<div class="detail">进群：${item.joiners.map((u) => `${escapeHtml(u.user_id)}（${u.join_date}）`).join("、")}</div>`
           : "";
         const speakDetail = item.speakers?.length
-          ? `<div class="detail">发言：${item.speakers.map((u) => `${u.user_id}（${u.message_count}条）`).join("、")}</div>`
+          ? `<div class="detail">发言：${item.speakers.map((u) => `${escapeHtml(u.user_id)}（${u.message_count}条）`).join("、")}</div>`
           : "";
         return `
           <tr>
@@ -247,6 +247,13 @@
         .replace(/"/g, "&quot;");
     }
 
+    const initialStats = statsEl.innerHTML;
+    let queryVersion = 0;
+    function clearResults(message) {
+      statsEl.innerHTML = initialStats;
+      renderRows([], message);
+    }
+
     async function runQuery() {
       const from = dateFrom.value;
       const to = dateTo.value || from;
@@ -254,7 +261,9 @@
         setState("error", "请选择开始日期");
         return;
       }
+      const version = ++queryVersion;
       queryBtn.disabled = true;
+      clearResults("正在查询…");
       setState("warn", "正在查询，未过期气泡较多时可能需要十几秒…");
       try {
         const params = new URLSearchParams({
@@ -266,17 +275,27 @@
         });
         const response = await fetch(`/api/bubble-group-activity?${params.toString()}`, { cache: "no-store" });
         const data = await response.json();
+        if (version !== queryVersion) return;
         if (!response.ok || !data.ok) {
           throw new Error(data.error || `HTTP ${response.status}`);
         }
-        renderStats(data.summary || {});
-        renderRows(data.items || []);
-        const envLabel = BuzzEnvUi.envLabel();
-        setState("ok", `${envLabel} · ${data.range.date_from} 至 ${data.range.date_to} · 扫描 ${data.summary?.bubbles_scanned || 0} 个群聊`);
+        const { summary } = data;
+        const skipped = summary.bubbles_skipped || 0;
+        const empty = !summary.bubbles_total
+          ? (BuzzEnvUi.isProdEnv() ? "正式环境当前范围内没有关联群聊的未过期气泡" : "测试环境当前范围内没有可查群聊。如需查看线上数据，请切换至正式环境后重新查询。")
+          : (skipped ? "已读取的群聊中没有参与记录，部分群聊未能统计" : "该时间段内没有进群或发言记录");
+        renderStats(summary);
+        renderRows(data.items, empty);
+        const coverage = `读取 ${summary.bubbles_scanned} / ${summary.bubbles_total} 个群聊`;
+        setState(skipped || !summary.bubbles_total ? "warn" : "ok",
+          `${BuzzEnvUi.envLabel()} · ${data.range.date_from} 至 ${data.range.date_to} · ${coverage}` +
+          (skipped ? `，${skipped} 个未统计，请核对群号和群状态` : ""));
       } catch (error) {
+        if (version !== queryVersion) return;
+        clearResults("查询失败，未获得统计结果");
         setState("error", error.message || "查询失败");
       } finally {
-        queryBtn.disabled = false;
+        if (version === queryVersion) queryBtn.disabled = false;
       }
     }
 
@@ -305,6 +324,9 @@
 
     queryBtn.addEventListener("click", runQuery);
     window.onBuzzEnvChanged = () => {
+      queryVersion += 1;
+      queryBtn.disabled = false;
+      clearResults("环境已切换，请重新查询");
       setState("warn", `环境已切换为 ${BuzzEnvUi.envLabel()}，请重新查询`);
     };
 

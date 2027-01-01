@@ -4,6 +4,8 @@ const { BuzzAdminClient } = require("./buzz-now-import");
 const { createBuzzClientOptions, normalizeBuzzEnv } = require("./buzz-env");
 const { getGroupInfoBatch, getGroupMessages } = require("./tencent-im-group");
 
+const { readImActivity } = require("./zup-im-activity");
+
 const CHINA_OFFSET_MS = 8 * 60 * 60 * 1000;
 const IM_BATCH_SIZE = 50;
 const IM_DELAY_MS = 100;
@@ -126,6 +128,7 @@ function needsMessageScan(groupInfo, range) {
 async function fetchActiveNowsWithGroups(client, options = {}) {
   const rows = [];
   const crawledIds = options.crawled_now_ids instanceof Set ? options.crawled_now_ids : null;
+  let fetched = 0;
   let page = 1;
   while (page <= LIST_MAX_PAGES) {
     const body = {
@@ -134,7 +137,9 @@ async function fetchActiveNowsWithGroups(client, options = {}) {
       expired: 0,
     };
     const data = await client.postJSON("/nows/list", body);
-    const list = data?.list || [];
+    const list = data?.list;
+    if (!Array.isArray(list)) throw new Error("气泡列表返回格式异常");
+    fetched += list.length;
     if (!list.length) break;
     for (const item of list) {
       const groupId = String(item.group_id || "").trim();
@@ -153,7 +158,8 @@ async function fetchActiveNowsWithGroups(client, options = {}) {
       });
     }
     const total = Number(data?.pagination?.total || 0);
-    if (list.length < LIST_PAGE_SIZE || (total > 0 && rows.length >= total)) break;
+    if (total > 0 ? fetched >= total : list.length < LIST_PAGE_SIZE) break;
+    if (page === LIST_MAX_PAGES) throw new Error("气泡列表超过查询上限，请分批统计");
     page += 1;
   }
   return rows;
@@ -181,34 +187,45 @@ async function queryBubbleGroupActivity(options = {}) {
   const client = options.client || new BuzzAdminClient({ ...createBuzzClientOptions(buzzEnv), buzz_env: buzzEnv });
 
   const crawledIds = scope === "crawled" ? buildCrawledNowIdSet(options.db, buzzEnv) : null;
-  if (scope === "crawled" && crawledIds && crawledIds.size === 0) {
-    return {
-      buzz_env: buzzEnv,
-      range,
-      scope,
-      summary: {
-        bubbles_total: 0,
-        bubbles_with_join: 0,
-        bubbles_with_speak: 0,
-        join_user_count: 0,
-        speak_user_count: 0,
-      },
-      items: [],
-    };
-  }
-
-  const bubbles = await fetchActiveNowsWithGroups(client, { crawled_now_ids: crawledIds });
+  if (scope === "crawled" && !crawledIds) throw new Error("缺少抓取入库记录");
+  const bubbles = crawledIds?.size === 0 ? [] : await fetchActiveNowsWithGroups(client, { crawled_now_ids: crawledIds });
   const byGroup = new Map();
   for (const bubble of bubbles) {
     if (!byGroup.has(bubble.group_id)) byGroup.set(bubble.group_id, bubble);
   }
   const groupIds = [...byGroup.keys()];
 
-  const groupInfos = await getGroupInfoBatch(groupIds, {
-    batchSize: IM_BATCH_SIZE,
-    delayMs: IM_DELAY_MS,
-    memberInfo: true,
-  });
+  const nativeIds = groupIds.filter(id => /^g_[a-zA-Z0-9_-]+$/.test(id));
+  const groups = await (options.readImActivity || readImActivity)(nativeIds, range, buzzEnv);
+  for (const group of groups) {
+    for (const user of group.joiners) user.join_date = formatChinaDate(user.join_time);
+    for (const user of group.speakers) user.last_speak_date = formatChinaDate(user.last_speak_time);
+  }
+
+  // Only the legacy test publisher still creates Tencent groups.
+  const legacyIds = buzzEnv === "test" ? groupIds.filter(id => id.startsWith("@TG")) : [];
+  if (legacyIds.length) {
+    const infos = await getGroupInfoBatch(legacyIds, {
+      batchSize: IM_BATCH_SIZE, delayMs: IM_DELAY_MS, memberInfo: true,
+    });
+    for (const info of infos) {
+      if (info.ErrorCode !== 0 || !byGroup.has(info.GroupId)) continue;
+      const owner = String(info.Owner_Account || byGroup.get(info.GroupId).publish_user_id || "").trim();
+      let speakers = [];
+      if (needsMessageScan(info, range)) {
+        const messages = await getGroupMessages(info.GroupId, { limit: MSG_FETCH_LIMIT });
+        speakers = analyzeSpeakers(messages, range, owner);
+        await new Promise(resolve => setTimeout(resolve, IM_DELAY_MS));
+      }
+      groups.push({
+        group_id: info.GroupId, owner_id: owner, name: info.Name, member_count: info.MemberNum,
+        joiners: analyzeJoiners(info, range, owner), speakers,
+      });
+    }
+  }
+  if (groupIds.length && !groups.length) {
+    throw new Error(`未能读取任何群聊（共 ${groupIds.length} 个），请检查群号、群状态及 IM 数据源`);
+  }
 
   const items = [];
   let joinUserTotal = 0;
@@ -216,22 +233,9 @@ async function queryBubbleGroupActivity(options = {}) {
   let bubblesWithJoin = 0;
   let bubblesWithSpeak = 0;
 
-  for (const info of groupInfos) {
-    if (info.ErrorCode !== 0) continue;
-    const bubble = byGroup.get(info.GroupId);
-    if (!bubble) continue;
-    const owner = String(info.Owner_Account || bubble.publish_user_id || "").trim();
-    const joiners = analyzeJoiners(info, range, owner);
-    let speakers = [];
-
-    if (needsMessageScan(info, range)) {
-      const messages = await getGroupMessages(info.GroupId, { limit: MSG_FETCH_LIMIT });
-      speakers = analyzeSpeakers(messages, range, owner);
-      if (IM_DELAY_MS > 0) {
-        await new Promise((resolve) => setTimeout(resolve, IM_DELAY_MS));
-      }
-    }
-
+  for (const group of groups) {
+    const bubble = byGroup.get(group.group_id);
+    const { joiners, speakers } = group;
     const joinCount = joiners.length;
     const speakCount = speakers.length;
     if (joinCount === 0 && speakCount === 0) {
@@ -246,12 +250,12 @@ async function queryBubbleGroupActivity(options = {}) {
     items.push({
       now_id: bubble.now_id,
       now_title: bubble.now_title,
-      group_id: info.GroupId,
-      group_name: String(info.Name || bubble.group_name || "").trim(),
-      publish_user_id: owner,
+      group_id: group.group_id,
+      group_name: String(group.name || bubble.group_name || "").trim(),
+      publish_user_id: group.owner_id,
       created_at: bubble.created_at,
       expired_at: bubble.expired_at,
-      member_num: Number(info.MemberNum || 0),
+      member_num: Number(group.member_count || 0),
       join_count: joinCount,
       speak_count: speakCount,
       joiners,
@@ -271,7 +275,8 @@ async function queryBubbleGroupActivity(options = {}) {
     scope,
     summary: {
       bubbles_total: groupIds.length,
-      bubbles_scanned: groupInfos.filter((item) => item.ErrorCode === 0).length,
+      bubbles_scanned: groups.length,
+      bubbles_skipped: groupIds.length - groups.length,
       bubbles_with_join: bubblesWithJoin,
       bubbles_with_speak: bubblesWithSpeak,
       join_user_count: joinUserTotal,

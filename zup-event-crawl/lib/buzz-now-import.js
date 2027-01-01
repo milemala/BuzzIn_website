@@ -9,6 +9,10 @@ const {
 } = require("./event-import-ready");
 const { readImageForImport } = require("./image-fetch");
 const { createGroupForNow } = require("./tencent-im-group");
+const { ensureEventImGroup, eventDelivery } = require("./zup-event-im");
+const { productionEventPublishMode, selectProductionEventPublisher, verifyProductionEventPublisher } = require("./zup-event-publisher");
+const { createWithRecovery } = require("./event-now-recovery");
+const { sessionGuardKey, sessionRelation, text:sessionText, listingKey, dedupError, time:sessionTime } = require("./zup-event-session");
 const {
   applyBuzzEnvToEvent,
   markEventImportResult,
@@ -81,27 +85,44 @@ class BuzzAdminClient {
     if (!this.user || !this.pass) {
       throw new Error(`未配置 ${this.buzz_env} 环境 BUZZ_TOKEN，且缺少后台账号密码`);
     }
-    const payload = await this.requestJSON("/auth/login", {
-      username: this.user,
-      password: this.pass,
-    }, { skipAuth: true });
-    if (!payload?.token) {
-      throw new Error("登录响应未返回 token");
+    if (!this.loginPromise) {
+      this.loginPromise = this.requestJSON("/auth/login", {
+        username: this.user,
+        password: this.pass,
+      }, { skipAuth: true }).then((payload) => {
+        if (!payload?.token) throw new Error("登录响应未返回 token");
+        this.token = payload.token;
+        return this.token;
+      }).finally(() => { this.loginPromise = null; });
     }
-    this.token = payload.token;
-    return this.token;
+    return this.loginPromise;
+  }
+
+  noteResponse(response) {
+    if (response.status === 401 || response.status === 403) this.authRejected = true;
+    if (response.status === 429) {
+      const seconds = Number(response.headers?.get("retry-after")) || 5;
+      this.pauseUntil = Math.max(this.pauseUntil || 0, Date.now() + Math.min(60, Math.max(1, seconds)) * 1000);
+    }
   }
 
   async parseEnvelope(response) {
+    this.noteResponse(response);
     const raw = await response.text();
     let envelope;
     try {
       envelope = JSON.parse(raw);
     } catch {
-      throw new Error(`响应非 JSON (${response.status}): ${raw.slice(0, 200)}`);
+      const failure=new Error(`响应非 JSON (${response.status})`);
+      failure.status=response.status;
+      failure.requestId=response.headers?.get?.("x-request-id");
+      throw failure;
     }
     if (!response.ok && envelope.code !== 0) {
-      throw new Error(envelope.message || `HTTP ${response.status}`);
+      const failure=new Error(envelope.message || `HTTP ${response.status}`);
+      failure.status=response.status;
+      failure.requestId=response.headers?.get?.("x-request-id");
+      throw failure;
     }
     if (envelope.code !== 0) {
       throw new Error(envelope.message || `业务错误 code=${envelope.code}`);
@@ -248,6 +269,7 @@ class BuzzAdminClient {
       body: form,
       signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
     });
+    this.noteResponse(response);
     const raw = await response.text();
     let envelope;
     try {
@@ -282,6 +304,28 @@ class BuzzAdminClient {
       }
     }
     return "";
+  }
+
+  async listExactTitleNows(title) {
+    const matches=[];
+    let previous=new Set();
+    for(let page=1;page<=5;page++){
+      const data=await this.postJSON("/nows/list",{keyword:title,page,size:100});
+      const rows=data?.list;
+      const total=Number(data?.pagination?.total);
+      const size=Number(data?.pagination?.per_page);
+      if(!Array.isArray(rows) || !Number.isSafeInteger(total) || total<0 || !Number.isSafeInteger(size) || size<1) {
+        throw new Error("正式查重分页未确认，先不发布");
+      }
+      for(const row of rows){
+        if(!row?.now_id||previous.has(String(row.now_id))) throw new Error("正式查重分页条目异常，先不发布");
+        previous.add(String(row.now_id));
+        if(sessionText(row.now_title)===sessionText(title))matches.push(row);
+      }
+      if(previous.size===total)return matches;
+      if(rows.length===0||previous.size>total||(page*size>=total))throw new Error("正式查重未读齐，先不发布");
+    }
+    throw new Error("正式同名候选过多，需要人工核对");
   }
 
   async createNow(payload) {
@@ -350,7 +394,22 @@ async function runImportStep(label, fn) {
     return await fn();
   } catch (error) {
     const detail = error?.message || String(error);
-    throw new Error(`${label}：${detail}`);
+    throw new Error(`${label}：${detail}`, { cause: error });
+  }
+}
+
+function knownTransientReadError(error) {
+  return [502,503,504].includes(error?.status)
+    || ["AbortError","TimeoutError"].includes(error?.name)
+    || ["ETIMEDOUT","ECONNRESET","ECONNREFUSED","UND_ERR_SOCKET"].includes(error?.cause?.code)
+    || (error instanceof SyntaxError && /Unexpected token ['"]?<|not valid JSON/.test(error.message));
+}
+async function retryRead(fn) {
+  try {return await fn();}
+  catch(error) {
+    if(!knownTransientReadError(error))throw error;
+    await sleep(250);
+    return fn();
   }
 }
 
@@ -405,6 +464,30 @@ async function createGroupForNowWithPool(record, options = {}) {
   throw lastError || new Error("所有马甲号群聊额度均已用尽");
 }
 
+async function checkProductionSession(db, client, record, anchored) {
+  const title = record.now_title;
+  const titles = new Set([title]);
+  // Other ticketing sources can prepend a date or use different punctuation.
+  // Confirm the matching listing live, since an old receipt may have expired.
+  const aliases = db.prepare(`SELECT DISTINCT e.title FROM events e JOIN buzz_imports b
+    ON b.entity_uid=e.event_uid AND b.entity_kind='event' AND b.buzz_env='prod'
+    WHERE e.location_poi_id=? AND b.buzz_id<>'' AND e.title<>?`).all(record.location_poi_id,title);
+  for (const row of aliases) {
+    const variant = row.title.slice(0,MAX_TITLE_LEN);
+    if (listingKey(variant) === listingKey(title)) titles.add(variant);
+  }
+  for (const variant of titles) {
+    const peers = await runImportStep("查重正式活动",()=>retryRead(()=>client.listExactTitleNows(variant)));
+    for (const peer of peers) {
+      const relation = sessionRelation({...record, now_title:variant}, peer, {anchored});
+      if (relation === "distinct") continue;
+      const place = [peer.location_name,peer.start_at].filter(Boolean).join(" · ");
+      throw dedupError((relation === "exact" ? "同地点同时间已有同名气泡，未重复推送"
+        : "已有同名或相近标题气泡且场次无法明确区分，未推送") + (place ? " · " + place : ""));
+    }
+  }
+}
+
 async function importEventToBuzz(db, eventUid, options = {}) {
   const buzzEnv = resolveBuzzEnv(options);
   const client = createClientForEnv(options);
@@ -430,7 +513,9 @@ async function importEventToBuzz(db, eventUid, options = {}) {
 
   if (event.location_poi_id && !event.now_merchant_id) {
     try {
-      event = await syncEventMerchantByPoi(db, eventUid, { buzz_env: buzzEnv });
+      await (buzzEnv==="prod" ? retryRead(() => syncEventMerchantByPoi(db,eventUid,{ buzz_env:buzzEnv }))
+        : syncEventMerchantByPoi(db,eventUid,{ buzz_env:buzzEnv }));
+      event = eventWithBuzzEnv(db, eventUid, buzzEnv);
     } catch (error) {
       const detail = error?.message || String(error);
       return {
@@ -469,36 +554,76 @@ async function importEventToBuzz(db, eventUid, options = {}) {
     publish_user_id: publishUserId,
     now_merchant_id: event.now_merchant_id,
   });
+  if (options.queuedTitle !== undefined && options.queuedTitle !== listingKey(record.now_title)) {
+    return { ok: false, event_uid: eventUid, buzz_env: buzzEnv, error: "排队期间活动标题已变更，请核实后重试", event };
+  }
   if (!record.user_id) {
     return { ok: false, event_uid: eventUid, buzz_env: buzzEnv, title: event.title, error: "缺少发布者 user_id", event };
   }
 
+  const delivery = eventDelivery(db, eventUid, buzzEnv, options.jobAttempt);
   try {
-    if (dedup && record.now_title) {
-      const existingId = await runImportStep("查重气泡", () => client.findNow(record.user_id, record.now_title));
-      if (existingId) {
-        markEventImportResult(db, eventUid, {
-          buzz_now_id: existingId,
-          import_status: "imported",
-          import_error: "",
-          publish_user_id: publishUserId,
-        }, buzzEnv);
-        return {
-          ok: true,
-          skipped: true,
-          event_uid: eventUid,
-          buzz_env: buzzEnv,
-          title: event.title,
-          now_id: existingId,
-          event: eventWithBuzzEnv(db, eventUid, buzzEnv),
-        };
+    const prior = await delivery.claim();
+    let groupId;
+    if (buzzEnv === "prod") {
+      await delivery.claimSession(sessionGuardKey(record), options.onSession);
+      const pinned = prior.nativeIntentOwner || (prior.buzz_group_id?.startsWith("g_") ? prior.publish_user_id : "");
+      const requested=String(options.publish_user_id || "").trim();
+      const pool=options.poolContext;
+      // The cloud batch captures the visible value, including an explicit clear.
+      const override = options.jobAttempt ? "" : event.publish_user_override;
+      const retryOwner = options.jobAttempt && !prior.publish_user_id && !prior.buzz_group_id &&
+        /建群失败 \((?:503\/1102007|409\/1103004)\)$/.test(prior.import_error || "")
+        ? prior.nativeIntentOwner : "";
+      const autoPool=productionEventPublishMode()==="pool" && (!pinned || retryOwner) && !requested && !override;
+      await checkProductionSession(db,client,record,event.poi_match_source === "agent_anchor");
+      record.user_id = selectProductionEventPublisher({requested,pinned,override,pool});
+      const tried=new Set();
+      while(record.user_id && !tried.has(record.user_id) && tried.size < (autoPool ? (pool?.userCount?.() || 1) : 1)) {
+        tried.add(record.user_id);
+        await runImportStep("校验正式发布账号",()=>retryRead(()=>verifyProductionEventPublisher(client,record.user_id)));
+        if(!prior.buzz_group_id?.startsWith("g_"))await delivery.pinOwner(record.user_id);
+        try {
+          groupId=await runImportStep("自研 IM 活动群",()=>ensureEventImGroup(eventUid,prior.buzz_group_id,record,options.imRequest));
+          break;
+        } catch(error) {
+          if(!autoPool)throw error;
+          record.user_id=await delivery.rotateFreshQuota(error,pool,retryOwner,options.verifyUnusedImKey);
+        }
+      }
+      if(!groupId)throw new Error("正式发布账号池的活动群额度不足，未推送");
+      await delivery.remember(groupId,record.user_id);
+    } else {
+      if (dedup && record.now_title) {
+        const existingId = await runImportStep("查重气泡", () => client.findNow(record.user_id, record.now_title));
+        if (existingId) {
+          await delivery.finish({
+            buzz_now_id: existingId,
+            import_status: "imported",
+            import_error: "",
+            publish_user_id: publishUserId,
+          });
+          return {
+            ok: true,
+            skipped: true,
+            event_uid: eventUid,
+            buzz_env: buzzEnv,
+            title: event.title,
+            now_id: existingId,
+            event: eventWithBuzzEnv(db, eventUid, buzzEnv),
+          };
+        }
+      }
+      if (prior.buzz_group_id && prior.publish_user_id === record.user_id) {
+        groupId = prior.buzz_group_id;
+      } else {
+        await delivery.beginTestGroup();
+        groupId=await runImportStep("腾讯 IM 建群",()=>createGroupForNowWithPool(record,{
+          ...options, owner:publishUserId || record.user_id,
+        }));
+        await delivery.remember(groupId,record.user_id);
       }
     }
-
-    const groupId = await runImportStep("腾讯 IM 建群", () => createGroupForNowWithPool(record, {
-      ...options,
-      owner: publishUserId || record.user_id,
-    }));
     record.group_id = groupId;
     const finalPublishUserId = String(record.user_id || options.publish_user_id || publishUserId).trim();
 
@@ -512,12 +637,23 @@ async function importEventToBuzz(db, eventUid, options = {}) {
     if (medias.length) payload.now_medias = medias;
     payload.enroll_hidden = 1;
 
-    const nowId = await runImportStep("创建气泡", () => client.createNow(payload));
+    const begin = async () => {
+      const current = eventWithBuzzEnv(db, eventUid, buzzEnv);
+      if (!current || !isImportReady(current) || (buzzEnv === "prod" &&
+          (sessionTime(record.expired_at) <= Date.now() ||
+           sessionGuardKey(buildImportRecord(current)) !== sessionGuardKey(record)))) {
+        throw new Error("活动已过期或场次已变化");
+      }
+      await delivery.beginPost();
+    };
+    await begin();
+    const nowId = await runImportStep("创建气泡", () => buzzEnv === "prod"
+      ? createWithRecovery(client,payload,begin) : client.createNow(payload));
     if (!nowId) {
       throw new Error("创建成功但未返回 now_id");
     }
 
-    markEventImportResult(db, eventUid, {
+    const receipt = {
       buzz_now_id: nowId,
       buzz_group_id: groupId,
       import_status: "imported",
@@ -526,7 +662,8 @@ async function importEventToBuzz(db, eventUid, options = {}) {
       now_merchant_id: event.now_merchant_id,
       now_merchant_name: event.now_merchant_name,
       now_status: 1,
-    }, buzzEnv);
+    };
+    await delivery.finish(receipt);
     return {
       ok: true,
       event_uid: eventUid,
@@ -537,16 +674,14 @@ async function importEventToBuzz(db, eventUid, options = {}) {
       event: eventWithBuzzEnv(db, eventUid, buzzEnv),
     };
   } catch (error) {
-    markEventImportResult(db, eventUid, {
-      import_status: "failed",
-      import_error: error.message,
-    }, buzzEnv);
+    const reason = await delivery.fail(error);
     return {
       ok: false,
+      dedup: error.code === "EVENT_DEDUP",
       event_uid: eventUid,
       buzz_env: buzzEnv,
       title: event.title,
-      error: error.message,
+      error: reason,
       event: eventWithBuzzEnv(db, eventUid, buzzEnv),
     };
   }
@@ -556,48 +691,89 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// All review HTTP requests share a production limit, including separate tabs.
+// Serialise titles before dedup: overlapping sessions may have different session keys.
+const EVENT_IMPORT_CONCURRENCY = 4;
+const productionQueues = new WeakMap();
+
+async function queuedEventImport(db, eventUid, options = {}) {
+  if (resolveBuzzEnv(options) !== "prod") return importEventToBuzz(db, eventUid, options);
+  const row = db.prepare("SELECT title FROM events WHERE event_uid=?").get(eventUid);
+  const key = listingKey(String(row?.title || "").slice(0, MAX_TITLE_LEN));
+  let queue = productionQueues.get(db);
+  if (!queue) {
+    queue = { active: new Set(), waiting: [] };
+    productionQueues.set(db, queue);
+  }
+  function dispatch() {
+    while (queue.active.size < EVENT_IMPORT_CONCURRENCY) {
+      const index = queue.waiting.findIndex(job => !queue.active.has(job.key));
+      if (index < 0) return;
+      const [job] = queue.waiting.splice(index, 1);
+      queue.active.add(job.key);
+      job.start();
+    }
+  }
+  await new Promise(start => {
+    queue.waiting.push({ key, start });
+    dispatch();
+  });
+  try {
+    while (queue.client?.pauseUntil > Date.now()) {
+      await sleep(queue.client.pauseUntil - Date.now());
+    }
+    if (options.shouldAbort?.()) return { aborted: true, event_uid: eventUid };
+    if (!options.client && (!queue.client || queue.client.authRejected || Date.now() >= queue.renewAt)) {
+      queue.client = createClientForEnv({ buzz_env: "prod" });
+      queue.renewAt = Date.now() + 120000;
+    }
+    return await importEventToBuzz(db, eventUid, {
+      ...options, client: options.client || queue.client, queuedTitle: key,
+    });
+  } finally {
+    queue.active.delete(key);
+    dispatch();
+    if (!queue.active.size && !(queue.client?.pauseUntil > Date.now())) productionQueues.delete(db);
+  }
+}
+
 async function batchImportApprovedEvents(db, options = {}) {
   const { listEventsEligibleForImport } = require("./review-db");
   const buzzEnv = resolveBuzzEnv(options);
   ensureImportPoolContext(db, buzzEnv, options);
   const events = listEventsEligibleForImport(db, options);
   const results = [];
-  let ok = 0;
-  let fail = 0;
-  let skipped = 0;
-
-  for (const event of events) {
-    if (options.shouldAbort?.()) {
-      return {
-        total: events.length,
-        processed: ok + fail + skipped,
-        ok,
-        fail,
-        skipped,
-        results,
-        aborted: true,
-        buzz_env: resolveBuzzEnv(options),
-      };
-    }
-    const result = await importEventToBuzz(db, event.event_uid, options);
-    results.push(result);
-    if (result.skipped) skipped += 1;
-    else if (result.ok) ok += 1;
-    else fail += 1;
-    if (options.delayMs !== 0) {
-      await sleep(options.delayMs ?? 1200);
+  const send = options.parallel ? queuedEventImport : importEventToBuzz;
+  const delay = options.delayMs ?? 1200;
+  const workers = buzzEnv === "prod" && delay === 0 && options.parallel
+    ? EVENT_IMPORT_CONCURRENCY : 1;
+  let next = 0;
+  let aborted = false;
+  async function worker() {
+    while (next < events.length && !aborted) {
+      if (options.shouldAbort?.()) {
+        aborted = true;
+        break;
+      }
+      const index = next++;
+      const uid = events[index].event_uid;
+      try {
+        const result = await send(db, uid, options);
+        if (result.aborted) aborted = true;
+        else results[index] = result;
+      } catch (error) {
+        results[index] = { ok: false, event_uid: uid, buzz_env: buzzEnv, error: error.message };
+      }
+      if (delay > 0 && next < events.length && !aborted) await sleep(delay);
     }
   }
-
+  await Promise.all(Array.from({ length: Math.min(workers, events.length) }, worker));
+  const completed = results.filter(Boolean);
+  const skipped = completed.filter(r => r.skipped).length;
+  const ok = completed.filter(r => r.ok && !r.skipped).length;
   return {
-    total: events.length,
-    processed: ok + fail + skipped,
-    ok,
-    fail,
-    skipped,
-    results,
-    aborted: false,
-    buzz_env: resolveBuzzEnv(options),
+    total: events.length, processed: completed.length, ok, skipped,
+    fail: completed.length - ok - skipped, results: completed, aborted, buzz_env: buzzEnv,
   };
 }
 
@@ -815,6 +991,9 @@ async function deleteEventFromBuzz(db, eventUid, options = {}) {
 }
 
 module.exports = {
+  checkProductionSession,
+  EVENT_IMPORT_CONCURRENCY,
+  queuedEventImport,
   BuzzAdminClient,
   batchImportApprovedEvents,
   batchUpdateEventsExpiredAt,

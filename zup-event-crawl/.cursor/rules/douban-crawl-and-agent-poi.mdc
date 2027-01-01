@@ -124,10 +124,8 @@ node scripts/export-events-for-poi.js --city=<中文城市名> --refresh --doubt
 
 **硬规则**（详见 workflow「判断标准」）：
 
-- 区划一致；泛名「文创园/产业园」无门牌 → 不 match
-- **主体一致、仅差楼层/铺位/室号** → `match` + `doubtful: false`（如商场主体、同门牌楼宇）
-- **多校区/多分店/地址过泛无法唯一确定** → `reject`，禁止猜默认校区或第一家店
-- 除「仅差精度」外仍有跨区、铺位不同、类目不符等 → `match` + `doubtful: true`
+- 按 [两轮定位](../docs/event-poi-agent-workflow.md) 在本批交接前复核全部未匹配和存疑。重读原帖、标点和门牌，能确认同一场馆的区名或入口差异无需人审。
+- 能定位到同楼、商场、园区或有依据的地标就用 `agent_anchor` + `doubtful: false`，写清范围。不能从多分店中猜一家。仍需人工时记录 `【复核】查证结果【待确认】具体冲突`。
 
 ### 7. 写 POI decisions 并入库
 

@@ -1,5 +1,34 @@
 "use strict";
 
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+// Only read a private, single-owner local credential. Never include its value
+// or the raw exception in errors, diagnostics, API responses or git assets.
+function readPrivateAdminPass(envKey) {
+  const suffix = envKey === "prod" ? "PROD" : "TEST";
+  const base = process.platform === "linux" && process.getuid?.() === 0
+    ? "/etc/zup-review" : path.join(os.homedir(), ".config", "zup-review");
+  const source = process.env["BUZZ_ADMIN_PASS_FILE_" + suffix]
+    || path.join(base, "buzz-pass-" + envKey);
+  let fd;
+  try {
+    const dir = fs.lstatSync(path.dirname(source));
+    if (!dir.isDirectory() || dir.uid !== process.getuid?.() || (dir.mode & 0o077)) return "";
+    fd = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.uid !== process.getuid?.() || (st.mode & 0o077)
+        || st.nlink !== 1 || st.size <= 0 || st.size > 4096) return "";
+    return fs.readFileSync(fd, "utf8").trim();
+  } catch {
+    return "";
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+
 /** Buzz 后台环境：测试 / 正式 */
 const BUZZ_ENVS = {
   test: {
@@ -7,7 +36,7 @@ const BUZZ_ENVS = {
     label: "测试",
     base: "https://test-go-api.nowmap.cn",
     adminUser: "admin",
-    adminPass: "Test1234",
+    adminPass: "",
     defaultPublishUserId: "604590505",
     danger: false,
   },
@@ -16,7 +45,7 @@ const BUZZ_ENVS = {
     label: "正式",
     base: "https://zup.nowmap.cn",
     adminUser: "admin",
-    adminPass: "Just666good",
+    adminPass: "",
     defaultPublishUserId: "604590505",
     danger: true,
   },
@@ -66,7 +95,7 @@ function getBuzzEnvConfig(envKey) {
     adminPass: String(
       process.env[names.pass]
       || (legacy ? process.env.BUZZ_ADMIN_PASS : "")
-      || def.adminPass,
+      || readPrivateAdminPass(key),
     ).trim(),
     defaultPublishUserId: String(
       process.env[names.publishUserId]

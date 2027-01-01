@@ -157,7 +157,7 @@ function loginPageHtml({ next = "/", error = "" } = {}) {
   </style>
 </head>
 <body>
-  <form id="loginForm">
+  <form id="loginForm" method="post" action="/api/review-login">
     <h1>审核台登录</h1>
     <p>用公网地址打开审核台前，先输入登录密码。</p>
     ${errorHtml}
@@ -166,7 +166,7 @@ function loginPageHtml({ next = "/", error = "" } = {}) {
     <button type="submit">进入</button>
   </form>
   <script>
-    const nextUrl = ${JSON.stringify(safeNext)};
+    const nextUrl = ${JSON.stringify(safeNext).replace(/</g, "\\u003c")};
     document.getElementById("loginForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       const password = document.getElementById("password").value;

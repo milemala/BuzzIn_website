@@ -229,6 +229,16 @@ function createPublishUserPoolContext(db, buzzEnv) {
     throw new Error("users.json 为空，无法使用马甲号池");
   }
   let state = loadPoolState(db, env);
+  const eventNativeKey = `${META_PREFIX}_event_native_prod`;
+  function getEventNativeState() {
+    const raw = getMetaValue(db,eventNativeKey,"");
+    if (!raw) return {index: Math.max(0,Math.min(users.length-1,Math.trunc(loadPoolState(db,env).index))), exhausted: []};
+    const persisted=JSON.parse(raw);
+    if(!Number.isSafeInteger(persisted.index) || !Array.isArray(persisted.exhausted)) {
+      throw new Error("正式活动账号池轮换状态需核实");
+    }
+    return {index:Math.max(0,Math.min(users.length-1,persisted.index)),exhausted:persisted.exhausted};
+  }
 
   function currentUser() {
     const idx = Math.max(0, Math.min(state.index, users.length - 1));
@@ -242,6 +252,29 @@ function createPublishUserPoolContext(db, buzzEnv) {
     },
     currentUserId() {
       return currentUser().user_id;
+    },
+    currentNativeUserId() {
+      if(env!=="prod")throw new Error("自研活动池仅用于正式环境");
+      const state=getEventNativeState(),u=users[state.index];
+      if (!state.exhausted.includes(u.user_id)) return u.user_id;
+      const next = findNextPoolIndex(users,state,u.user_id);
+      return next < 0 ? "" : users[next].user_id;
+    },
+    // Called inside the review adapter's SQLite transaction, and only after
+    // the native IM proved that this actor's create request cannot succeed.
+    rotateOnNativeOwnedLimit(usedId) {
+      if (env !== "prod" || !users.some(u=>u.user_id===usedId)) throw new Error("正式发布账号不在当前账号池");
+      const nextState=getEventNativeState();
+      if (!nextState.exhausted.includes(usedId)) nextState.exhausted.push(usedId);
+      const current=users[nextState.index];
+      if (!nextState.exhausted.includes(current.user_id)) {
+        setMetaValue(db,eventNativeKey,nextState);
+        return current.user_id;
+      }
+      const next=findNextPoolIndex(users,nextState,usedId);
+      if(next>=0)nextState.index=next;
+      setMetaValue(db,eventNativeKey,nextState);
+      return next<0?"":users[next].user_id;
     },
     currentUserLabel() {
       const user = currentUser();

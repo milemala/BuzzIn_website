@@ -1,6 +1,7 @@
 "use strict";
 
 const { getBuzzEnvConfig, normalizeBuzzEnv, resolvePublishUserId } = require("./buzz-env");
+const { eventPublisherOverride, productionEventPublishMode } = require("./zup-event-publisher");
 
 const ENTITY_EVENT = "event";
 const ENTITY_MERCHANT = "merchant";
@@ -359,11 +360,13 @@ function applyBuzzEnvToEvent(db, event, buzzEnv, preloadedImport) {
     ...event,
     buzz_env: env,
     buzz_env_label: cfg.label || env,
-    publish_user_id: resolvePublishUserId(
-      env,
-      imp?.publish_user_id,
-      event.publish_user_id,
-    ),
+    publish_user_id: env === "prod"
+      ? resolvePublishUserId(env,eventPublisherOverride(event,imp))
+      : resolvePublishUserId(env,imp?.publish_user_id,event.publish_user_id),
+    ...(env === "prod" ? {
+      publish_user_override: eventPublisherOverride(event,imp),
+      event_publish_mode: productionEventPublishMode(),
+    } : {}),
     now_merchant_id: imp?.now_merchant_id || "",
     now_merchant_name: imp?.now_merchant_name || "",
     buzz_now_id: imp?.buzz_id || "",

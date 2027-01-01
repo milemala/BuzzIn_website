@@ -59,7 +59,7 @@ function isVerifiedMerchant(item) {
   return true;
 }
 
-function parseMerchantPoiResponse(payload) {
+function parseMerchantPoiResponse(payload, withDetails = false) {
   const map = new Map();
   if (!payload || typeof payload !== "object") return map;
   if (payload.code != null && Number(payload.code) !== 0) {
@@ -72,12 +72,14 @@ function parseMerchantPoiResponse(payload) {
     const merchantId = merchantIdFromItem(item);
     if (!poiId || !merchantId) continue;
     if (!isVerifiedMerchant(item)) continue;
-    if (!map.has(poiId)) map.set(poiId, merchantId);
+    // Detail lookups historically use the last verified row, ID maps the first.
+    if (withDetails) map.set(poiId, merchantFromItem(item));
+    else if (!map.has(poiId)) map.set(poiId, merchantId);
   }
   return map;
 }
 
-async function fetchMerchantPoiMap(poiIdList, options = {}) {
+async function fetchMerchantPoiMap(poiIdList, options = {}, withDetails = false) {
   const ids = [...new Set((poiIdList || []).map((id) => String(id).trim()).filter(Boolean))];
   if (ids.length === 0) return new Map();
 
@@ -106,8 +108,10 @@ async function fetchMerchantPoiMap(poiIdList, options = {}) {
       if (!response.ok && Number(payload.code) !== 0) {
         throw new Error(payload.message || `HTTP ${response.status}`);
       }
-      const partial = parseMerchantPoiResponse(payload);
-      for (const [key, value] of partial) map.set(key, value);
+      const partial = parseMerchantPoiResponse(payload, withDetails);
+      for (const [key, value] of partial) {
+        if (chunk.includes(key)) map.set(key, value);
+      }
     } catch (error) {
       if (error.name === "AbortError") {
         throw new Error("merchant/poi/info 请求超时");
@@ -132,51 +136,7 @@ async function lookupMerchantByPoiId(poiId, options = {}) {
 }
 
 async function lookupMerchantsByPoiIds(poiIds, options = {}) {
-  const map = await fetchMerchantPoiMap(poiIds, options);
-  const base = normalizeBase(options.base);
-  const ids = [...new Set((poiIds || []).map((id) => String(id).trim()).filter(Boolean))];
-  if (!ids.length) return new Map();
-
-  const details = new Map();
-  for (const poiId of ids) {
-    const merchantId = map.get(poiId);
-    if (merchantId) {
-      details.set(poiId, { merchant_id: merchantId, merchant_name: "", poi_id: poiId });
-    }
-  }
-
-  if (details.size === 0) return details;
-
-  try {
-    const chunkSize = options.chunkSize || DEFAULT_CHUNK;
-    for (let i = 0; i < ids.length; i += chunkSize) {
-      const chunk = ids.slice(i, i + chunkSize);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), options.timeoutMs || REQUEST_TIMEOUT_MS);
-      try {
-        const response = await fetch(`${base}${POI_INFO_PATH}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ poi_id_list: chunk }),
-          signal: controller.signal,
-        });
-        const payload = await response.json();
-        const list = payload?.data?.list ?? [];
-        if (!Array.isArray(list)) continue;
-        for (const item of list) {
-          const merchant = merchantFromItem(item);
-          if (!merchant) continue;
-          if (!isVerifiedMerchant(item)) continue;
-          details.set(merchant.poi_id, merchant);
-        }
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-  } catch {
-    // 保留仅有 merchant_id 的降级结果
-  }
-  return details;
+  return fetchMerchantPoiMap(poiIds, options, true);
 }
 
 function createMerchantIdResolver(db, poiMap) {

@@ -58,7 +58,12 @@ function applyReviewPolicy(db, payload, paused = pauseAutomaticHolds, now = Date
     WHERE (e.classification_source='filtered' OR (e.classification_source='agent' AND e.suggested=0))
       AND ${unreviewedSql}
   `).all().map(r => r.event_uid));
+  const manuallyClassified = new Set(db.prepare(
+    "SELECT key FROM app_meta WHERE substr(key,1,?)=?"
+  ).all(manualKey.length,manualKey).map(row => row.key.slice(manualKey.length)));
   for (const event of payload.events) {
+    // Only transmit provenance, not another decision or publishing permission.
+    if (automaticHold(event) && !manuallyClassified.has(event.event_uid)) event.auto_classification_hold = true;
     if (!eligible.has(event.event_uid) || !automaticHold(event) || event.review_status !== "pending") continue;
     const end = endTime(event);
     if (end !== null && end < now) continue;
@@ -84,7 +89,7 @@ function saveManualClassification(db, uid, save) {
     const updated = save();
     db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)").run(manualKey + uid, updated.updated_at);
     db.exec("RELEASE manual_event_classification");
-    return { ...updated, auto_hold_paused: false, auto_hold_original: null, review_time_unconfirmed: false };
+    return { ...updated, auto_classification_hold: false, auto_hold_paused: false, auto_hold_original: null, review_time_unconfirmed: false };
   } catch (error) {
     db.exec("ROLLBACK TO manual_event_classification; RELEASE manual_event_classification");
     throw error;
