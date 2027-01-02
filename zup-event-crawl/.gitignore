@@ -1,29 +1,12 @@
 .DS_Store
 node_modules/
 
-# Runtime data (keep structure via data/.gitkeep if needed)
-data/review.db
-data/review.db-*
-data/crawl-runs/
-data/review-password
-data/.review-auth/
-data/zup-review-cloud.tar.gz
-data/image-cache/
-data/image-composed-preview/
-data/image-composed/
-data/scrape-cache/*
-!data/scrape-cache/xhs/
-data/scrape-cache/xhs/*
-!data/scrape-cache/xhs/background*.jpg
-data/chrome-cdp-profile/
-data/chrome-scrape-window.json
-data/batch-scrape*.log
-data/**/*.log
-data/_*.json
-data/poi-agent-workbench/_*.json
-data/poi-agent-workbench/**/*search-results*.json
-
-# Optional local backups — uncomment to ignore
-# data/crawled-events.json
-# data/crawled-events.js
-# data/review-decisions.json
+# Keep review databases, account lists, crawl results and workbench files local.
+# A fresh checkout only needs the directory marker and six cover backgrounds.
+/data/*
+!/data/.gitkeep
+!/data/scrape-cache/
+/data/scrape-cache/*
+!/data/scrape-cache/xhs/
+/data/scrape-cache/xhs/*
+!/data/scrape-cache/xhs/background[1-6].jpg

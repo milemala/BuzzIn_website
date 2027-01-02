@@ -9,3 +9,9 @@ demo/profile-proxy/data/
 
 # Local recoverable cleanup archives
 .cleanup-backups/
+
+# Local activity data, including legacy exports and review backups.
+/data/
+/zup-event-crawl/**/data/*
+/zup-event-crawl/docs/各城市酒鬼地图/
+/参考资料/各城市地点.xlsx
